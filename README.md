@@ -24,7 +24,7 @@ On the iPhone:
 
 1. Install **Xcode** from the Mac App Store.
 2. Open Terminal and install XcodeGen: `brew install xcodegen` (if you don't have Homebrew, get it at brew.sh first).
-3. Unzip `DayNotes.zip`, then in Terminal: `cd` into the `watch-day-notes` folder and run `xcodegen`. This creates `DayNotes.xcodeproj`.
+3. In Terminal: `git clone https://github.com/javierymara1723-debug/day-notes-iwatch`, `cd day-notes-iwatch`, then run `xcodegen`. This creates `DayNotes.xcodeproj`.
 4. Open `DayNotes.xcodeproj`. Under **Signing & Capabilities**, pick your Apple ID team for both the **DayNotes** and **DayNotesWatch** targets.
 5. Plug in your iPhone (with the Watch paired), choose the **DayNotes** scheme, and press Run. The Watch app installs with it.
 6. On the iPhone, open Day Notes and allow Speech Recognition, Notifications and Calendar.
