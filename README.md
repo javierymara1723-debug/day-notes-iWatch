@@ -17,7 +17,8 @@ On the iPhone:
 
 ## Good to know
 - **Battery.** Nonstop all-day recording drains a Watch in a few hours. Use Quick notes during the day and Meeting mode for the parts that matter. Meeting mode on an Ultra lasts much longer than on a regular Watch.
-- **Privacy.** Audio stays on your iPhone. Transcription runs on the phone itself. Only the text goes to Claude to pull out the tasks.
+- **Transcription** is the same as Marva CRM's Start pitch table recording: OpenAI `gpt-transcribe`, which handles English and Spanish in the same clip. Clips under 4 seconds are skipped, failed clips are never retried on their own (there's a Try again button), and audio is deleted after 30 days while the transcript stays. To keep everything on the phone for free, switch Settings > Transcription to "On iPhone".
+- **Privacy.** Audio is stored on your iPhone. It goes to OpenAI only for transcription, and only the text goes to Claude to pull out the tasks.
 - **Consent.** Texas lets you record a conversation you're part of. On calls with people in other states, or with clients, it's simplest to say you're taking notes.
 
 ## One-time setup on your Mac (about 20 minutes)
@@ -29,8 +30,9 @@ On the iPhone:
 5. Plug in your iPhone (with the Watch paired), choose the **DayNotes** scheme, and press Run. The Watch app installs with it.
 6. On the iPhone, open Day Notes and allow Speech Recognition, Notifications and Calendar.
 7. **Google Calendar:** on the iPhone go to Settings > Calendar > Accounts > Add Account > Google, and turn on Calendars. Then in Day Notes > Settings > Calendar, pick your Google calendar.
-8. **Claude key:** create one at console.anthropic.com > API Keys, and paste it into Day Notes > Settings > Claude API key. Sorting a full day costs a few cents.
-9. **Action button (Ultra):** on the Watch go to Settings > Action Button > Shortcut, and choose **Start Day Note**.
+8. **OpenAI key:** paste the same key Marva CRM uses (`OPENAI_API_KEY`) into Day Notes > Settings > Transcription.
+9. **Claude key:** create one at console.anthropic.com > API Keys, and paste it into Day Notes > Settings > Claude API key. Sorting a full day costs a few cents.
+10. **Action button (Ultra):** on the Watch go to Settings > Action Button > Shortcut, and choose **Start Day Note**.
 
 A free Apple ID works, but apps you install that way stop opening after 7 days. A $99/year Apple Developer account removes that limit and lets you share the app through TestFlight.
 
@@ -38,7 +40,8 @@ A free Apple ID works, but apps you install that way stop opening after 7 days. 
 - `Watch/WatchRecorder.swift`: recording, 5-minute chunks, the Flag button, sending clips to the iPhone
 - `Watch/DayNotesWatchApp.swift`: the Watch screen hookup, plus the Shortcuts and Action button actions
 - `iPhone/PhoneSync.swift`: receives clips from the Watch
-- `iPhone/Transcriber.swift`: speech to text. **Marva's "Start pitch" transcription can be swapped in here.**
+- `iPhone/Transcriber.swift`: speech to text. `MarvaTranscriber` ports Start pitch's transcription from marva-crm (`lib/officehand-archive-provider.mjs`, used by `lib/pitch-recording.mjs`). `AppleTranscriber` is the on-iPhone option.
+- `iPhone/Pipeline.swift`: Start pitch's clip rules (4-second minimum, no automatic paid retry, 30-day audio retention)
 - `iPhone/Organizer.swift`: sends transcripts to Claude and gets tasks, follow-ups and reminders back
 - `iPhone/CalendarExporter.swift`: adds approved items to the chosen calendar
 - `iPhone/ReviewScheduler.swift`: the daily 6 PM nudge
