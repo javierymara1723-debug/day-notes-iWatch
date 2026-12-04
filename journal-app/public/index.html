@@ -1,0 +1,144 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Journal</title><meta name="robots" content="noindex"><link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Journal">
+<meta name="apple-mobile-web-app-status-bar-style" content="default"></head>
+<body>
+<header><h1 id="title">Journal</h1>
+<input id="q" type="search" placeholder="Search every day, e.g. Almaraz" autocomplete="off"></header>
+<main id="main"></main>
+<script>
+const $main = document.getElementById('main'), $q = document.getElementById('q'), $title = document.getElementById('title');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nice = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric', year:'numeric'});
+const CH = {text:'Text', bee:'In person', call:'Call'};
+const WHERE = {crm:'Marva CRM', calendar:'Calendar'};
+let days = [];
+
+async function api(u) {
+  const r = await fetch(u, {credentials:'same-origin'});
+  if (r.status === 401) { location.href = '/login.html'; throw 0; }
+  return r.json();
+}
+function hl(text, q) {
+  const t = esc(text); if (!q) return t;
+  const i = t.toLowerCase().indexOf(esc(q).toLowerCase()); if (i < 0) return t;
+  return t.slice(0, i) + '<mark>' + t.slice(i, i + esc(q).length) + '</mark>' + t.slice(i + esc(q).length);
+}
+
+async function showList() {
+  $title.textContent = 'Journal';
+  days = (await api('/api/days')).days;
+  const write = `<a class="btn primary write" href="#${today()}">＋ Write in today's journal</a>`;
+  if (!days.length) { $main.innerHTML = write + '<div class="empty">No days yet. Write your first entry, or wait for the hourly scan.</div>'; return; }
+  $main.innerHTML = write + days.map(d => `<a class="card" href="#${d.date}">
+    <div class="date">${esc(nice(d.date))}</div>
+    <div class="muted">${esc(d.summary) || 'No summary yet'}</div>
+    <div class="chips">${d.people ? `<span class="chip">${d.people} conversation${d.people>1?'s':''}</span>` : ''}
+    ${d.filed ? `<span class="chip">${d.filed} filed</span>` : ''}
+    ${d.notes ? `<span class="chip">${d.notes} of my entries</span>` : ''}</div></a>`).join('');
+}
+
+async function showDay(date) {
+  const r = await fetch('/api/day/' + date); if (r.status === 401) return location.href = '/login.html';
+  if (!days.length) days = (await api('/api/days')).days;
+  let i = days.findIndex(x => x.date === date);
+  if (i < 0) i = days.findIndex(x => x.date < date) - 0.5;
+  const newer = days[Math.ceil(i - 1)]?.date, older = days[Math.floor(i + 1)]?.date;
+  $title.textContent = nice(date);
+  const nav = `<div class="nav"><a class="btn" href="#">All days</a><span>
+    ${older ? `<a class="btn" href="#${older}">‹ Older</a>` : ''} ${newer ? `<a class="btn" href="#${newer}">Newer ›</a>` : ''}</span></div>`;
+  const d = r.ok ? await r.json() : { date, people: [], filed: [], highlights: [], notes: [] };
+  const q = $q.value.trim();
+  let h = nav;
+  h += `<h2>My entries</h2><div class="card">${d.notes.map(n => `<div class="note" data-id="${n.id}">
+    <div class="row"><span class="muted">${esc(n.time || '')}</span><button class="link" data-del="${n.id}">Delete</button></div>
+    ${n.text ? `<div class="txt">${hl(n.text, q)}</div>` : ''}
+    ${(n.photos || []).map(ph => `<a href="/api/photo/${date}/${ph}.jpg" target="_blank"><img class="photo" loading="lazy" src="/api/photo/${date}/${ph}.jpg" alt=""></a>`).join('')}
+    </div>`).join('')}
+    <form id="compose" ${d.notes.length ? 'style="border-top:1px solid var(--line);padding-top:12px"' : ''}>
+      <textarea id="txt" placeholder="What happened today? What do you want to remember?"></textarea>
+      <div id="thumbs" class="thumbs"></div>
+      <div class="row" style="margin-top:8px"><label class="btn">📷 Add photos<input id="pics" type="file" accept="image/*" multiple hidden></label>
+      <button class="btn primary" style="width:auto;margin:0" type="submit">Save</button></div>
+      <p id="msg" class="muted"></p></form></div>`;
+  if (d.summary) h += `<div class="card">${hl(d.summary, q)}</div>`;
+  if (d.highlights.length) h += `<h2>Moments to remember</h2><div class="card">${d.highlights.map(x => `<p style="margin:6px 0">• ${hl(x, q)}</p>`).join('')}</div>`;
+  if (d.people.length) h += `<h2>Who I talked to</h2><div class="card">${d.people.map(p => `<div class="person">
+    <span class="who">${hl(p.name, q)}</span><span class="tag">${esc(CH[p.channel] || p.channel || '')}${p.time ? ' · ' + esc(p.time) : ''}</span>
+    <div>${hl(p.summary, q)}</div></div>`).join('')}</div>`;
+  if (d.filed.length) h += `<h2>What got filed</h2><div class="card">${d.filed.map(f => `<div class="person">
+    <span class="tag" style="margin:0">${esc(WHERE[f.where] || f.where || '')}</span>
+    <div>${hl(f.what, q)}${f.contact ? ` <span class="muted">(${hl(f.contact, q)})</span>` : ''}</div>
+    ${f.link && /^https:\/\//.test(f.link) ? `<a href="${esc(f.link)}" class="muted" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('')}</div>`;
+  if (!d.summary && !d.people.length && d.markdown) h += `<div class="card"><pre>${hl(d.markdown, q)}</pre></div>`;
+  $main.innerHTML = h; scrollTo(0, 0);
+  wireCompose(date);
+}
+
+function today() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {timeZone:'America/Chicago', year:'numeric', month:'2-digit', day:'2-digit'})
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+// Shrink a photo to max 2000px JPEG on the phone before sending (also turns iPhone HEIC into JPEG).
+async function toJpeg(file) {
+  const img = await createImageBitmap(file, {imageOrientation: 'from-image'}).catch(() => null);
+  let bmp = img;
+  if (!bmp) { bmp = new Image(); bmp.src = URL.createObjectURL(file); await bmp.decode(); }
+  const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+}
+
+function wireCompose(date) {
+  const form = document.getElementById('compose'); if (!form) return;
+  const pics = document.getElementById('pics'), thumbs = document.getElementById('thumbs'), msg = document.getElementById('msg');
+  let files = [];
+  pics.onchange = () => { files = files.concat([...pics.files]); pics.value = '';
+    thumbs.innerHTML = files.map(f => `<img src="${URL.createObjectURL(f)}" alt="">`).join(''); };
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const text = document.getElementById('txt').value.trim();
+    if (!text && !files.length) { msg.textContent = 'Write something or add a photo.'; return; }
+    form.querySelector('[type=submit]').disabled = true;
+    const photos = [];
+    for (let i = 0; i < files.length; i++) {
+      msg.textContent = `Uploading photo ${i + 1} of ${files.length}…`;
+      const r = await fetch('/api/photo/' + date, {method: 'POST', headers: {'Content-Type': 'image/jpeg'}, body: await toJpeg(files[i])});
+      if (!r.ok) { msg.textContent = 'A photo did not upload. Try again.'; form.querySelector('[type=submit]').disabled = false; return; }
+      photos.push((await r.json()).id);
+    }
+    const time = new Date().toLocaleTimeString('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit'});
+    const r = await fetch('/api/note/' + date, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, photos, time})});
+    if (!r.ok) { msg.textContent = (await r.json()).error; form.querySelector('[type=submit]').disabled = false; return; }
+    days = []; showDay(date);
+  };
+  $main.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; return; }
+    await fetch(`/api/note/${date}/${b.dataset.del}`, {method: 'DELETE'}); days = []; showDay(date);
+  });
+}
+
+let t;
+async function search() {
+  const q = $q.value.trim();
+  if (q.length < 2) return route();
+  const { results } = await api('/api/search?q=' + encodeURIComponent(q));
+  $title.textContent = `${results.length} day${results.length === 1 ? '' : 's'} mention “${q}”`;
+  $main.innerHTML = results.length ? results.map(r => `<a class="card" href="#${r.date}">
+    <div class="date">${esc(nice(r.date))}</div><div class="muted">${hl(r.snippet, q)}</div></a>`).join('')
+    : '<div class="empty">Nothing found.</div>';
+}
+$q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250); });
+
+function route() {
+  const h = location.hash.slice(1);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(h)) showDay(h); else showList();
+}
+addEventListener('hashchange', route);
+route();
+</script></body></html>
