@@ -73,13 +73,13 @@ struct ClipRow: View {
                 switch clip.status {
                 case .received, .transcribing: ProgressView()
                 case .failed: Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
-                case .transcribed: EmptyView()
+                case .transcribed, .skipped: EmptyView()
                 }
             }
             .font(.subheadline)
             Text(clip.transcript ?? clip.error ?? "Transcribing…")
                 .lineLimit(2)
-                .foregroundStyle(clip.status == .failed ? Color.red : Color.primary)
+                .foregroundStyle(clip.status == .failed ? Color.red : (clip.status == .skipped ? Color.secondary : Color.primary))
         }
     }
 }

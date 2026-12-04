@@ -5,8 +5,11 @@ import Foundation
 final class Pipeline {
     static let shared = Pipeline()
 
-    private let transcriber: Transcribing = AppleTranscriber()
     private let organizer = Organizer()
+
+    // Same rules as Marva CRM's Start pitch table recording (lib/pitch-recording.mjs).
+    static let minClipSeconds: TimeInterval = 4      // MIN_CLIP_MS: shorter clips are skipped, not paid for
+    static let keepAudioDays = 30                    // KEEP_AUDIO_DAYS: audio deleted after this; transcript kept
     private var running = false
 
     /// Transcribes every waiting clip. Organizes right away only when "Sort as clips arrive" is on;
@@ -18,8 +21,17 @@ final class Pipeline {
 
         let store = Store.shared
         let phrase = AppSettings.triggerPhrase.lowercased()
+        let transcriber = Transcribers.current
+        deleteOldAudio()
 
-        for var clip in store.clips where clip.status == .received || clip.status == .failed {
+        // Failed clips are not retried automatically (no automatic paid retry); use retry(_:).
+        for var clip in store.clips where clip.status == .received {
+            if clip.duration < Self.minClipSeconds {
+                clip.status = .skipped
+                clip.error = "Shorter than \(Int(Self.minClipSeconds)) seconds."
+                store.update(clip)
+                continue
+            }
             clip.status = .transcribing
             store.update(clip)
             do {
@@ -36,6 +48,26 @@ final class Pipeline {
         }
 
         if AppSettings.autoOrganize { await organize() }
+    }
+
+    /// Manual retry for a clip whose transcription failed.
+    func retry(_ id: UUID) async {
+        guard var clip = Store.shared.clip(id), clip.status == .failed || clip.status == .skipped else { return }
+        clip.status = .received
+        clip.error = nil
+        clip.duration = max(clip.duration, Self.minClipSeconds)   // a manual retry overrides the short-clip skip
+        Store.shared.update(clip)
+        await process()
+    }
+
+    private func deleteOldAudio() {
+        let store = Store.shared
+        let cutoff = Calendar.current.date(byAdding: .day, value: -Self.keepAudioDays, to: Date())!
+        for var clip in store.clips where clip.recordedAt < cutoff && clip.audioDeleted != true {
+            try? FileManager.default.removeItem(at: clip.fileURL)
+            clip.audioDeleted = true
+            store.update(clip)
+        }
     }
 
     func organize() async {

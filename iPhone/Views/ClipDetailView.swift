@@ -16,10 +16,15 @@ struct ClipDetailView: View {
                     if !clip.flagOffsets.isEmpty {
                         LabeledContent("Flagged at", value: clip.flagOffsets.map { "\(Int($0) / 60):\(String(format: "%02d", Int($0) % 60))" }.joined(separator: ", "))
                     }
-                    Button(isPlaying ? "Stop" : "Play recording") { togglePlay(clip) }
-                    if clip.status == .failed {
-                        Button("Try transcribing again") {
-                            Task { await Pipeline.shared.process() }
+                    if clip.audioDeleted == true {
+                        Text("Audio deleted after \(Pipeline.keepAudioDays) days. The transcript is kept.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button(isPlaying ? "Stop" : "Play recording") { togglePlay(clip) }
+                        if clip.status == .failed || clip.status == .skipped {
+                            Button("Try transcribing again") {
+                                Task { await Pipeline.shared.retry(clip.id) }
+                            }
                         }
                     }
                 }

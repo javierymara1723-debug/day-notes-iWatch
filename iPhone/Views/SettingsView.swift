@@ -10,7 +10,9 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.autoOrganize) private var autoOrganize = false
     @AppStorage(Organizer.aboutMeKey) private var aboutMe = ""
 
+    @AppStorage(SettingsKey.transcriptionEngine) private var engine = TranscriptionEngine.marva.rawValue
     @State private var apiKey = Keychain.apiKey ?? ""
+    @State private var openAIKey = Keychain.openAIKey ?? ""
     @State private var calendars: [EKCalendar] = []
     @State private var calendarAccess = EKEventStore.authorizationStatus(for: .event) == .fullAccess
 
@@ -29,12 +31,29 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("Engine", selection: $engine) {
+                        ForEach(TranscriptionEngine.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                    }
+                    if engine == TranscriptionEngine.marva.rawValue {
+                        SecureField("OpenAI key (same as Marva CRM)", text: $openAIKey)
+                            .textInputAutocapitalization(.never)
+                            .onSubmit { Keychain.openAIKey = openAIKey }
+                        Button("Save OpenAI key") { Keychain.openAIKey = openAIKey }
+                    }
+                } header: { Text("Transcription") } footer: {
+                    Text(engine == TranscriptionEngine.marva.rawValue
+                         ? "Uses the same transcription as Start pitch (gpt-transcribe). Handles English and Spanish in one clip. Audio goes to OpenAI and costs a little per minute."
+                         : "Runs on the iPhone. Free and private, but one language at a time (set below).")
+                }
+
+                Section {
                     TextField("Trigger phrase", text: $triggerPhrase)
                         .textInputAutocapitalization(.never)
                     Picker("Language", selection: $speechLocale) {
                         Text("English").tag("en-US")
                         Text("Español").tag("es-US")
                     }
+                    .disabled(engine == TranscriptionEngine.marva.rawValue)
                 } header: { Text("Listening") } footer: {
                     Text("Say \"\(triggerPhrase)\" in a recording to mark that part as important.")
                 }

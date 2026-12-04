@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 struct Clip: Codable, Identifiable, Hashable {
-    enum Status: String, Codable { case received, transcribing, transcribed, failed }
+    enum Status: String, Codable { case received, transcribing, transcribed, failed, skipped }
 
     var id: UUID
     var recordedAt: Date
@@ -19,6 +19,8 @@ struct Clip: Codable, Identifiable, Hashable {
     var flagged: Bool = false
     /// True once the clip has been sent to the organizer.
     var organized: Bool = false
+    /// Set when the audio file was removed after the retention period. The transcript is kept.
+    var audioDeleted: Bool?
 
     var fileURL: URL { Store.clipsDirectory.appendingPathComponent(fileName) }
 }
