@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Journal</title><meta name="robots" content="noindex"><link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Journal"></head>
+<body><main style="max-width:380px;padding-top:18vh">
+<h1 style="text-align:center">Journal</h1><p class="muted" style="text-align:center">Private. Enter your password.</p>
+<form id="f"><input id="p" type="password" autocomplete="current-password" autofocus placeholder="Password">
+<button class="primary" type="submit">Open</button><p id="e" class="muted" style="color:#b3261e"></p></form>
+</main><script>
+f.onsubmit=async ev=>{ev.preventDefault();e.textContent='';
+const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({passcode:p.value})});
+if(r.ok)location.href='/';else{e.textContent=(await r.json()).error;p.value='';p.focus()}}
+</script></body></html>
