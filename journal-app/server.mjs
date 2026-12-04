@@ -152,7 +152,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (++fails.n >= 5) { fails.n = 0; fails.until = Date.now() + Math.min(5 * 60e3 * 2 ** fails.locks++, 864e5); }
     console.log(`Failed sign-in from ${req.headers['x-forwarded-for'] || req.socket.remoteAddress}`);
-    return send(res, 401, { error: 'Wrong passcode' });
+    return send(res, 401, { error: 'Wrong password' });
   }
   // The Mac mini sends each day's entry here: PUT /api/upload/2026-12-04.json with "Authorization: Bearer <UPLOAD_TOKEN>".
   const um = p.match(/^\/api\/upload\/(\d{4}-\d{2}-\d{2})\.(json|md)$/);
