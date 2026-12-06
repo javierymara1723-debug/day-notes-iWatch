@@ -12,3 +12,11 @@ plus his own written entries and photos. Search across every day. Passcode requi
 - Local: `node server.mjs --set-passcode 123456` writes a hashed passcode to config.json.
 - The Mac mini sends each day: `curl -X PUT -H "Authorization: Bearer $UPLOAD_TOKEN" --data-binary @2026-12-04.json https://<host>/api/upload/2026-12-04.json`
 - `sample/` holds two made-up days for testing: `JOURNAL_DIR=sample node server.mjs`
+
+## Growth tracking (My week page, `#growth`)
+- Day entries may carry `growth`: `{ "weight": 200.4, "walk": true, "family": [{"name","what"}], "faith": [{"kind":"church|bible|prayer","what"}], "learning": ["..."] }`
+- `growth-settings.json` in the data folder (sent with the upload token: `PUT /api/upload/growth-settings.json`):
+  `{ "family": ["Name", {"name":"Name","aka":["nickname"]}], "weight": {"start":0,"startDate":"YYYY-MM-DD","goal":0,"goalDate":"YYYY-MM-DD"} }`.
+  Names and goals stay out of this (public) code.
+- Weigh-ins typed on the page go to `weights.json` and win over the scan for that day.
+- The weekly review answers are saved as an own entry starting with "Weekly review".
