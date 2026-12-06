@@ -30,7 +30,8 @@ function hl(text, q) {
 async function showList() {
   $title.textContent = 'Journal';
   days = (await api('/api/days')).days;
-  const write = `<a class="btn primary write" href="#${today()}">＋ Write in today's journal</a>`;
+  const write = `<a class="btn primary write" href="#${today()}">＋ Write in today's journal</a>
+    <a class="btn write" href="#growth">My week: health, family, faith</a>`;
   if (!days.length) { $main.innerHTML = write + '<div class="empty">No days yet. Write your first entry, or wait for the hourly scan.</div>'; return; }
   $main.innerHTML = write + days.map(d => `<a class="card" href="#${d.date}">
     <div class="date">${esc(nice(d.date))}</div>
@@ -123,6 +124,111 @@ function wireCompose(date) {
   });
 }
 
+
+// ---- Growth page: weight trend, family time, faith, learning, weekly review ----
+const short = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric'});
+const wk = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {weekday:'short'});
+function shift(date, n) { const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+const QUESTIONS = ['Best moment as a husband this week', 'Best moment as a father this week', 'One thing to do better next week'];
+
+function weightChart(g) {
+  const goal = g.settings.weight, pts = g.weights;
+  if (!goal && !pts.length) return '';
+  const x0 = goal?.startDate || pts[0].date, x1 = goal?.goalDate || pts[pts.length - 1].date;
+  const span = Math.max(1, (new Date(x1) - new Date(x0)) / 864e5);
+  const vals = [...pts.map(p => p.lbs), goal?.start, goal?.goal].filter(v => v > 0);
+  const lo = Math.floor(Math.min(...vals) - 2), hi = Math.ceil(Math.max(...vals) + 2);
+  const W = 640, H = 300, L = 52, R = 12, T = 14, B = 34;
+  const X = d => L + (W - L - R) * Math.min(1, Math.max(0, (new Date(d) - new Date(x0)) / 864e5 / span));
+  const Y = v => T + (H - T - B) * (hi - v) / (hi - lo);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Weight trend">`;
+  for (let v = Math.ceil(lo / 5) * 5; v <= hi; v += 5)
+    svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 8}" y="${Y(v) + 7}" class="axis" text-anchor="end">${v}</text>`;
+  if (goal) svg += `<line x1="${X(x0)}" y1="${Y(goal.start)}" x2="${X(x1)}" y2="${Y(goal.goal)}" class="target"/>`;
+  if (pts.length > 1) svg += `<polyline class="actual" points="${pts.map(p => `${X(p.date)},${Y(p.lbs)}`).join(' ')}"/>`;
+  svg += pts.map(p => `<circle cx="${X(p.date)}" cy="${Y(p.lbs)}" r="6" class="dot"><title>${short(p.date)}: ${p.lbs} lbs</title></circle>`).join('');
+  svg += `<text x="${L}" y="${H - 6}" class="axis">${short(x0)}</text><text x="${W - R}" y="${H - 6}" class="axis" text-anchor="end">${short(x1)}</text></svg>`;
+  return svg;
+}
+
+function weightStatus(g) {
+  const goal = g.settings.weight, pts = g.weights, lastW = pts[pts.length - 1];
+  if (!lastW) return 'No weigh-ins yet. Saturday mornings, say your weight near the Bee or type it below.';
+  let s = `Latest: <b>${lastW.lbs} lbs</b> on ${short(lastW.date)}.`;
+  if (goal) {
+    const lost = Math.round((goal.start - lastW.lbs) * 10) / 10, left = Math.round((lastW.lbs - goal.goal) * 10) / 10;
+    const frac = (new Date(lastW.date) - new Date(goal.startDate)) / (new Date(goal.goalDate) - new Date(goal.startDate));
+    const should = Math.round((goal.start - (goal.start - goal.goal) * Math.max(0, frac)) * 10) / 10;
+    s += ` ${lost >= 0 ? `Down ${lost}` : `Up ${-lost}`} since you started, ${left > 0 ? `${left} to go` : 'goal reached!'}.`;
+    s += lastW.lbs <= should ? ` <span class="good">On track</span> (target for that day was ${should}).` : ` <span class="warn">${Math.round((lastW.lbs - should) * 10) / 10} lbs behind the line</span> (target ${should}).`;
+  }
+  return s;
+}
+
+async function showGrowth(end) {
+  end ||= today();
+  $title.textContent = 'My week';
+  const g = await api('/api/growth?end=' + end);
+  const start = shift(end, -6);
+  const nav = `<div class="nav"><a class="btn" href="#">All days</a><span>
+    <a class="btn" href="#growth/${shift(end, -7)}">‹ Week before</a>${end < today() ? ` <a class="btn" href="#growth/${shift(end, 7) > today() ? today() : shift(end, 7)}">Next ›</a>` : ''}</span></div>`;
+  let h = nav + `<p class="muted" style="margin:0 0 10px">${short(start)} to ${short(end)}</p>`;
+
+  h += `<h2>Health</h2><div class="card">${weightChart(g)}<p>${weightStatus(g)}</p>
+    <form id="wform" class="row"><input id="lbs" type="number" step="0.1" inputmode="decimal" placeholder="Weight, e.g. 200.4">
+    <button class="btn" type="submit">Log weigh-in</button></form><p id="wmsg" class="muted"></p>`;
+  const walks = g.week.filter(d => d.walk === true).length, known = g.week.filter(d => d.walk !== null).length;
+  h += `<p>Walks: ${known ? `<b>${walks} of 7 days</b>` : 'not tracked yet this week'}
+    <span class="week">${g.week.map(d => `<span title="${wk(d.date)}" class="${d.walk === true ? 'on' : d.walk === false ? 'off' : ''}">${wk(d.date)[0]}</span>`).join('')}</span></p></div>`;
+
+  const fam = g.week.flatMap(d => d.family.map(f => ({...f, date: d.date})));
+  const byName = {}; for (const f of fam) (byName[f.name] ||= []).push(f);
+  h += `<h2>Family time</h2><div class="card">`;
+  if (g.lastContact.length) h += g.lastContact.map(c => {
+    const items = byName[c.name] || [];
+    const badge = c.days === null ? '<span class="tag warn">nothing yet</span>' : c.days >= 14 ? `<span class="tag warn">${c.days} days</span>`
+      : c.days === 0 ? '<span class="tag good">today</span>' : `<span class="tag">${c.days} day${c.days > 1 ? 's' : ''} ago</span>`;
+    return `<div class="person"><span class="who">${esc(c.name)}</span> ${badge}
+      ${items.map(f => `<div class="muted">${wk(f.date)}: ${esc(f.what)}</div>`).join('')}</div>`;
+  }).join('');
+  else if (fam.length) h += Object.entries(byName).map(([n, items]) => `<div class="person"><span class="who">${esc(n)}</span>
+      ${items.map(f => `<div class="muted">${wk(f.date)}: ${esc(f.what)}</div>`).join('')}</div>`).join('');
+  else h += '<p class="muted">Nothing logged yet this week.</p>';
+  h += `</div>`;
+
+  const faith = g.week.flatMap(d => d.faith.map(f => ({...f, date: d.date})));
+  h += `<h2>Church and Bible</h2><div class="card">${faith.length ? faith.map(f => `<p style="margin:6px 0">${wk(f.date)} · <span class="tag" style="margin:0">${esc(f.kind || '')}</span> ${esc(f.what)}</p>`).join('')
+    : '<p class="muted">Nothing logged yet this week.</p>'}</div>`;
+  const learn = g.week.flatMap(d => d.learning.map(x => ({what: x, date: d.date})));
+  h += `<h2>Learning</h2><div class="card">${learn.length ? learn.map(f => `<p style="margin:6px 0">${wk(f.date)} · ${esc(f.what)}</p>`).join('')
+    : '<p class="muted">Nothing logged yet this week.</p>'}</div>`;
+
+  h += `<h2>How did I do?</h2><div class="card">`;
+  if (g.reflection.length) h += g.reflection.map(n => `<div class="txt">${esc(n.text.replace(/^weekly review\s*/i, ''))}</div>`).join('<hr>');
+  else h += `<form id="rform">${QUESTIONS.map((q, i) => `<label class="muted">${q}?</label><textarea id="q${i}" style="min-height:70px;margin-bottom:8px"></textarea>`).join('')}
+    <button class="btn primary" type="submit">Save to my journal</button><p id="rmsg" class="muted"></p></form>`;
+  h += `</div>`;
+  $main.innerHTML = h; scrollTo(0, 0);
+
+  document.getElementById('wform').onsubmit = async ev => {
+    ev.preventDefault();
+    const r = await fetch('/api/weight', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({date: end === today() ? today() : end, lbs: document.getElementById('lbs').value})});
+    if (!r.ok) { document.getElementById('wmsg').textContent = (await r.json()).error; return; }
+    showGrowth(end);
+  };
+  const rf = document.getElementById('rform');
+  if (rf) rf.onsubmit = async ev => {
+    ev.preventDefault();
+    const parts = QUESTIONS.map((q, i) => [q, document.getElementById('q' + i).value.trim()]).filter(x => x[1]);
+    if (!parts.length) { document.getElementById('rmsg').textContent = 'Answer at least one.'; return; }
+    const text = 'Weekly review\n' + parts.map(([q, a]) => `${q}: ${a}`).join('\n');
+    const time = new Date().toLocaleTimeString('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit'});
+    await fetch('/api/note/' + end, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, time, photos: []})});
+    days = []; showGrowth(end);
+  };
+}
+
 let t;
 async function search() {
   const q = $q.value.trim();
@@ -137,7 +243,9 @@ $q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250
 
 function route() {
   const h = location.hash.slice(1);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(h)) showDay(h); else showList();
+  const gm = h.match(/^growth(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+  if (gm) showGrowth(gm[1]);
+  else if (/^\d{4}-\d{2}-\d{2}$/.test(h)) showDay(h); else showList();
 }
 addEventListener('hashchange', route);
 route();

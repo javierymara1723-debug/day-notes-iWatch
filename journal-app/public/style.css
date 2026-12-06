@@ -23,3 +23,10 @@ textarea{width:100%;min-height:110px;font:inherit;padding:11px 14px;border-radiu
 .write{width:100%;margin:0 0 12px}
 .photo{display:block;width:100%;border-radius:10px;margin-top:8px}
 .thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.thumbs img{width:64px;height:64px;object-fit:cover;border-radius:8px}
+.chart{width:100%;height:auto;display:block}.chart .grid{stroke:var(--line)}.chart .axis{fill:var(--muted);font-size:20px}
+.chart .target{stroke:var(--muted);stroke-dasharray:5 5;stroke-width:1.5}.chart .actual{fill:none;stroke:var(--accent);stroke-width:2.5}.chart .dot{fill:var(--accent)}
+.good{color:#2f7d3a}.warn{color:#b0472c}.tag.good{color:#2f7d3a}.tag.warn{color:#b0472c}
+.week{display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle}.week span{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;background:var(--chip);color:var(--muted)}
+.week .on{background:var(--accent);color:#fff}.week .off{background:transparent;border:1px solid var(--line)}
+input[type=number]{flex:1;font-size:17px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+hr{border:0;border-top:1px solid var(--line);margin:10px 0}

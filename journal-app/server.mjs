@@ -66,6 +66,8 @@ const fails = { n: 0, until: 0, locks: 0 };
 
 // ---- journal data ----
 const DATE_RE = /^(\d{4}-\d{2}-\d{2})\.(notes\.json|json|md)$/;
+// Growth tracking settings (family names, weight goal) live in the data folder, not in this public code.
+const SETTINGS_FILE = 'growth-settings.json', WEIGHTS_FILE = 'weights.json';
 
 function readDay(date) {
   const j = path.join(JOURNAL_DIR, `${date}.json`);
@@ -112,6 +114,55 @@ function snippet(text, q) {
   if (i < 0) return text.slice(0, 160);
   const s = Math.max(0, i - 70);
   return (s ? '…' : '') + text.slice(s, i + q.length + 90).replace(/\s+/g, ' ') + '…';
+}
+
+// ---- growth (health, family, faith, learning) ----
+// Each automatic day entry may carry growth: { weight, walk, family:[{name,what}], faith:[{kind,what}], learning:[...] }.
+// George can also type a weigh-in on the Growth page; those go in weights.json and win over the scan for that day.
+function readJson(name, fallback) { try { return JSON.parse(fs.readFileSync(path.join(JOURNAL_DIR, name), 'utf8')); } catch { return fallback; } }
+function writeJson(name, v) {
+  const f = path.join(JOURNAL_DIR, name), tmp = f + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(v, null, 2)); fs.renameSync(tmp, f);
+}
+function addDays(date, n) { const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function daysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5); }
+const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+function growth(end) {
+  const settings = readJson(SETTINGS_FILE, {});
+  // family: ["Name", ...] or [{ name, aka: ["nickname", ...] }, ...]
+  const family = (Array.isArray(settings.family) ? settings.family : [])
+    .map(f => typeof f === 'string' ? { name: f, aka: [] } : { name: String(f.name || ''), aka: Array.isArray(f.aka) ? f.aka : [] })
+    .filter(f => f.name);
+  const match = n => family.find(f => [f.name, ...f.aka].some(a => same(a, n) || String(n || '').toLowerCase().startsWith(String(a).toLowerCase() + ' ')));
+  const dates = listDates().filter(d => d <= end);
+  const byDate = {}; for (const d of dates) byDate[d] = readDay(d);
+  const weights = {};
+  for (const d of dates) { const w = Number(byDate[d]?.growth?.weight); if (w > 50 && w < 500) weights[d] = { date: d, lbs: w, source: 'scan' }; }
+  for (const w of readJson(WEIGHTS_FILE, [])) if (w.date <= end && Number(w.lbs) > 0) weights[w.date] = { date: w.date, lbs: Number(w.lbs), source: 'me' };
+  // Last time each family member came up: a growth.family entry, or a conversation listed under people.
+  const last = {};
+  for (const d of dates) {
+    const g = byDate[d]?.growth || {};
+    const names = [...(g.family || []).map(f => f.name), ...(byDate[d]?.people || []).map(p => p.name)];
+    for (const n of names) {
+      const who = match(n)?.name;
+      if (!who) continue;
+      if (!last[who] || last[who] < d) last[who] = d;
+    }
+  }
+  const week = [];
+  for (let i = 6; i >= 0; i--) {
+    const date = addDays(end, -i), d = byDate[date], g = d?.growth || {};
+    week.push({ date, walk: g.walk ?? null, family: g.family || [], faith: g.faith || [], learning: g.learning || [] });
+  }
+  const reflection = (byDate[end]?.notes || readNotes(end)).filter(n => /^weekly review/i.test(n.text || ''));
+  return {
+    end, settings: { weight: settings.weight || null, family: family.map(f => f.name) },
+    weights: Object.values(weights).sort((a, b) => a.date < b.date ? -1 : 1),
+    lastContact: family.map(f => f.name).map(name => ({ name, date: last[name] || null, days: last[name] ? daysBetween(last[name], end) : null })),
+    week, reflection,
+  };
 }
 
 // ---- http ----
@@ -166,6 +217,17 @@ const server = http.createServer(async (req, res) => {
     const tmp = path.join(JOURNAL_DIR, `.${um[1]}.${um[2]}.tmp`);
     fs.writeFileSync(tmp, body); fs.renameSync(tmp, path.join(JOURNAL_DIR, `${um[1]}.${um[2]}`));
     return send(res, 200, { ok: true, saved: `${um[1]}.${um[2]}` });
+  }
+  // Same token can send the growth settings: PUT /api/upload/growth-settings.json
+  if (p === '/api/upload/' + SETTINGS_FILE && (req.method === 'PUT' || req.method === 'POST')) {
+    const auth = req.headers.authorization || '';
+    const want = 'Bearer ' + UPLOAD_TOKEN;
+    if (!UPLOAD_TOKEN || auth.length !== want.length || !crypto.timingSafeEqual(Buffer.from(auth), Buffer.from(want)))
+      return send(res, 401, { error: 'bad token' });
+    const body = await readBody(req, 1e5);
+    try { JSON.parse(body); } catch { return send(res, 400, { error: 'not valid JSON' }); }
+    writeJson(SETTINGS_FILE, JSON.parse(body));
+    return send(res, 200, { ok: true, saved: SETTINGS_FILE });
   }
   if (p === '/api/logout') return send(res, 200, { ok: true }, undefined, { 'Set-Cookie': 'jsess=; Path=/; Max-Age=0' });
 
@@ -227,6 +289,21 @@ const server = http.createServer(async (req, res) => {
     return fs.createReadStream(f).pipe(res);
   }
   if (dm) { const d = readDay(dm[1]); return d ? send(res, 200, d) : send(res, 404, { error: 'No entry for that day' }); }
+
+  if (p === '/api/growth') {
+    const end = url.searchParams.get('end') || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return send(res, 400, { error: 'end date needed' });
+    return send(res, 200, growth(end));
+  }
+  if (p === '/api/weight' && req.method === 'POST') {
+    let b = {}; try { b = JSON.parse(await readBody(req)); } catch {}
+    const lbs = Math.round(Number(b.lbs) * 10) / 10, date = String(b.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(lbs > 50 && lbs < 500)) return send(res, 400, { error: 'Type your weight, like 200.4' });
+    const list = readJson(WEIGHTS_FILE, []).filter(w => w.date !== date);
+    list.push({ date, lbs, saved: new Date().toISOString() }); list.sort((a, b) => a.date < b.date ? -1 : 1);
+    writeJson(WEIGHTS_FILE, list);
+    return send(res, 200, { ok: true });
+  }
 
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim().toLowerCase();
