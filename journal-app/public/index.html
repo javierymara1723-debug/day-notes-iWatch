@@ -31,14 +31,17 @@ async function showList() {
   $title.textContent = 'Journal';
   days = (await api('/api/days')).days;
   const write = `<a class="btn primary write" href="#${today()}">＋ Write in today's journal</a>
-    <a class="btn write" href="#growth">My week: health, family, faith</a>`;
+    <a class="btn write" href="#growth">My week: health, family, faith</a>
+    <a class="btn write" href="#places">Where I spend my time</a>`;
   if (!days.length) { $main.innerHTML = write + '<div class="empty">No days yet. Write your first entry, or wait for the hourly scan.</div>'; return; }
   $main.innerHTML = write + days.map(d => `<a class="card" href="#${d.date}">
     <div class="date">${esc(nice(d.date))}</div>
     <div class="muted">${esc(d.summary) || 'No summary yet'}</div>
     <div class="chips">${d.people ? `<span class="chip">${d.people} conversation${d.people>1?'s':''}</span>` : ''}
     ${d.filed ? `<span class="chip">${d.filed} filed</span>` : ''}
-    ${d.notes ? `<span class="chip">${d.notes} of my entries</span>` : ''}</div></a>`).join('');
+    ${d.notes ? `<span class="chip">${d.notes} of my entries</span>` : ''}
+    ${d.meals ? `<span class="chip">${d.meals} meal${d.meals>1?'s':''} out</span>` : ''}
+    ${d.stops ? `<span class="chip">${d.stops} stop${d.stops>1?'s':''}</span>` : ''}</div></a>`).join('');
 }
 
 async function showDay(date) {
@@ -73,9 +76,10 @@ async function showDay(date) {
     <span class="tag" style="margin:0">${esc(WHERE[f.where] || f.where || '')}</span>
     <div>${hl(f.what, q)}${f.contact ? ` <span class="muted">(${hl(f.contact, q)})</span>` : ''}</div>
     ${f.link && /^https:\/\//.test(f.link) ? `<a href="${esc(f.link)}" class="muted" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('')}</div>`;
+  h += mealsHtml(d, q) + visitsHtml(d, q);
   if (!d.summary && !d.people.length && d.markdown) h += `<div class="card"><pre>${hl(d.markdown, q)}</pre></div>`;
   $main.innerHTML = h; scrollTo(0, 0);
-  wireCompose(date);
+  wireCompose(date); wirePlaces(date, () => showDay(date));
 }
 
 function today() {
@@ -124,6 +128,75 @@ function wireCompose(date) {
   });
 }
 
+
+// ---- Places and meals (from the Bee's location, sent hourly by the Mac mini) ----
+const clock = ms => new Date(ms).toLocaleTimeString('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit'});
+const span = (a, b) => `${clock(a)}${b && b - a >= 60e3 ? '–' + clock(b) : ''}`;
+const dur = m => m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + Math.round(m % 60) + ' min' : ''}` : `${Math.round(m)} min`;
+const MEAL = {breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner'};
+
+function mealsHtml(d, q) {
+  const meals = (d.places?.meals || []);
+  if (!meals.length) return '';
+  return `<h2>Meals out</h2><div class="card">${meals.map(m => {
+    const head = `<span class="who">${MEAL[m.meal] || esc(m.meal)}</span><span class="tag">${span(m.start, m.end)}${m.with?.length ? ' · with ' + esc(m.with.join(', ')) : ''}</span>`;
+    if (m.notMeal) return `<div class="person muted">${head} Not a meal. <button class="link" data-undo="${m.id}">Undo</button></div>`;
+    if (m.confirmed) return `<div class="person">${head}<div>✓ <b>${hl(m.pick, q)}</b> <button class="link" data-undo="${m.id}">Change</button></div></div>`;
+    const cands = (m.candidates || []).slice(0, 5);
+    return `<div class="person">${head}
+      <div>${m.guess ? `Best guess: <b>${hl(m.guess, q)}</b>` : 'No restaurant found on the map nearby.'} <span class="muted">near ${esc(m.address || '')}</span></div>
+      <div class="picks">${cands.map(c => `<button class="pick" data-meal="${m.id}" data-pick="${esc(c.name)}">${esc(c.name)} <span class="muted">${Math.round(c.meters)} m</span></button>`).join('')}</div>
+      <form class="row other" data-meal="${m.id}"><input type="text" placeholder="Somewhere else? Type it" maxlength="120"><button class="btn" type="submit">Save</button></form>
+      <button class="link" data-notmeal="${m.id}">Not a meal</button></div>`;
+  }).join('')}</div>`;
+}
+
+function visitsHtml(d, q) {
+  const vs = (d.places?.visits || []);
+  if (!vs.length) return '';
+  return `<h2>Where I went</h2><div class="card">${vs.map((v, i) => `<div class="person">
+    <span class="who">${v.name ? hl(v.name, q) : hl(v.address || 'Unknown place', q)}</span><span class="tag">${span(v.start, v.end)} · ${dur(v.minutes)}</span>
+    ${v.with?.length ? `<div>With ${hl(v.with.join(', '), q)}</div>` : ''}
+    ${v.name && v.address ? `<div class="muted">${hl(v.address, q)}</div>` : ''}
+    <button class="link" data-name="${i}" data-lat="${v.lat}" data-lon="${v.lon}">${v.name ? 'Rename' : 'Name this place'}</button></div>`).join('')}</div>`;
+}
+
+function wirePlaces(date, again) {
+  const post = (u, b) => fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)});
+  $main.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { await post(`/api/meal/${date}/${b.dataset.meal}`, {pick: b.dataset.pick}); again(); });
+  $main.querySelectorAll('[data-notmeal]').forEach(b => b.onclick = async () => { await post(`/api/meal/${date}/${b.dataset.notmeal}`, {notMeal: true}); again(); });
+  $main.querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => { await post(`/api/meal/${date}/${b.dataset.undo}`, {undo: true}); again(); });
+  $main.querySelectorAll('form.other').forEach(f => f.onsubmit = async ev => {
+    ev.preventDefault(); const v = f.querySelector('input').value.trim(); if (!v) return;
+    await post(`/api/meal/${date}/${f.dataset.meal}`, {pick: v}); again();
+  });
+  $main.querySelectorAll('[data-name]').forEach(b => b.onclick = () => {
+    if (b.nextElementSibling?.tagName === 'FORM') return;
+    b.insertAdjacentHTML('afterend', `<form class="row"><input type="text" placeholder="e.g. Home, Office, Olive Garden" maxlength="80"><button class="btn" type="submit">Save</button></form>`);
+    const f = b.nextElementSibling; f.querySelector('input').focus();
+    f.onsubmit = async ev => { ev.preventDefault(); const name = f.querySelector('input').value.trim(); if (!name) return;
+      await post('/api/place-name', {lat: Number(b.dataset.lat), lon: Number(b.dataset.lon), name}); again(); };
+  });
+}
+
+async function showPlaces(n) {
+  n = Number(n) || 30;
+  $title.textContent = 'Where I spend my time';
+  const g = await api(`/api/places?end=${today()}&days=${n}`);
+  let h = `<div class="nav"><a class="btn" href="#">All days</a><span>${[[7, 'Week'], [30, 'Month'], [90, '3 mo']].map(([x, l]) => `<a class="btn${x === n ? ' on' : ''}" href="#places/${x}">${l}</a>`).join(' ')}</span></div>`;
+  // Bars compare places away from home with each other; home would dwarf them all.
+  const total = Math.max(1, ...g.places.filter(p => p.name !== 'Home').map(p => p.minutes));
+  h += `<h2>Most time, last ${n} days</h2><div class="card">${g.places.length ? g.places.map(p => `<div class="person">
+    <span class="who">${esc(p.name)}</span><span class="tag">${dur(p.minutes)} · ${p.days} day${p.days > 1 ? 's' : ''}</span>
+    <div class="bar"><span style="width:${Math.min(100, Math.max(2, 100 * p.minutes / total))}%"></span></div>
+    ${p.named && p.address ? `<div class="muted">${esc(p.address)}</div>` : ''}</div>`).join('') : '<p class="muted">No places yet. They arrive with the hourly update.</p>'}</div>`;
+  const ms = g.meals;
+  h += `<h2>Meals out</h2><div class="card">${ms.length ? ms.map(m => `<a class="person" style="display:block;color:inherit;text-decoration:none" href="#${m.date}">
+    <span class="who">${short(m.date)} · ${MEAL[m.meal] || esc(m.meal)}</span> ${m.confirmed ? '' : '<span class="tag warn">guess</span>'}
+    <div>${esc(m.place || 'Unknown')}${m.with.length ? ` <span class="muted">with ${esc(m.with.join(', '))}</span>` : ''}</div></a>`).join('')
+    : '<p class="muted">None yet.</p>'}</div>`;
+  $main.innerHTML = h; scrollTo(0, 0);
+}
 
 // ---- Growth page: weight trend, family time, faith, learning, weekly review ----
 const short = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric'});
@@ -244,7 +317,9 @@ $q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250
 function route() {
   const h = location.hash.slice(1);
   const gm = h.match(/^growth(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+  const pm = h.match(/^places(?:\/(\d+))?$/);
   if (gm) showGrowth(gm[1]);
+  else if (pm) showPlaces(pm[1]);
   else if (/^\d{4}-\d{2}-\d{2}$/.test(h)) showDay(h); else showList();
 }
 addEventListener('hashchange', route);

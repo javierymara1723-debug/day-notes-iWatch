@@ -20,3 +20,10 @@ plus his own written entries and photos. Search across every day. Passcode requi
   Names and goals stay out of this (public) code.
 - Weigh-ins typed on the page go to `weights.json` and win over the scan for that day.
 - The weekly review answers are saved as an own entry starting with "Weekly review".
+
+## Places and meals
+
+The hourly Mac mini job in `mac/` sends `YYYY-MM-DD.places.json` (stops from the Bee's location, and meal guesses with
+nearby restaurants and who was heard there). Day pages show "Meals out" (tap the right restaurant, type another, or
+"Not a meal") and "Where I went" (tap "Name this place"). "Where I spend my time" ranks places over a week, month or
+3 months.
