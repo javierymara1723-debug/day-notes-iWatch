@@ -6,6 +6,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default"></head>
 <body>
 <header><h1 id="title">Journal</h1>
+<nav class="tabs"><a id="tab-me" href="#">Personal journal</a><a id="tab-biz" href="#biz">Business log</a></nav>
 <input id="q" type="search" placeholder="Search every day, e.g. Almaraz" autocomplete="off"></header>
 <main id="main"></main>
 <script>
@@ -14,7 +15,64 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const nice = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric', year:'numeric'});
 const CH = {text:'Text', bee:'In person', call:'Call'};
 const WHERE = {crm:'Marva CRM', calendar:'Calendar'};
-let days = [];
+let days = [], bizDays = [];
+const isBiz = () => location.hash.startsWith('#biz');
+function tabs() {
+  document.getElementById('tab-me').classList.toggle('on', !isBiz());
+  document.getElementById('tab-biz').classList.toggle('on', isBiz());
+  $q.placeholder = isBiz() ? 'Search the business log, e.g. Almaraz' : 'Search every day, e.g. Almaraz';
+}
+const CHN = {whatsapp:'WhatsApp', text:'Text', bee:'In person', email:'Email', call:'Call'};
+// Personal or business part of a day, built by the hourly scan. Shared by both pages.
+function sideHtml(x, q, opts = {}) {
+  if (!x) return '';
+  let h = '';
+  if (x.summary) h += `<div class="card">${hl(x.summary, q)}</div>`;
+  if (x.mosa) h += `<h2>Today with Mosa</h2><div class="card txt">${hl(x.mosa, q)}</div>`;
+  const todo = (x.todo || []).slice().sort((a, b) => (b.from === 'needs-you') - (a.from === 'needs-you'));
+  if (todo.length) h += `<h2>${opts.todoTitle || 'To do'}</h2><div class="card">${todo.map(t => {
+    const crm = /unlinked (https:\/\/crm\.marvaroofing\.com\/\S+)/.exec(t.from || '');
+    return `<div class="person">${t.from === 'needs-you' ? '<span class="tag warn" style="margin:0 6px 0 0">Needs you</span>' : ''}${hl(t.text, q)}
+      <div class="muted">${t.due ? 'Due ' + esc(short(t.due)) : ''}${t.who ? ' · ' + esc(t.who) : ''}${crm ? ` · <a href="${esc(crm[1])}" target="_blank" rel="noopener">Link in CRM</a>` : ''}</div></div>`;
+  }).join('')}</div>`;
+  if (x.entries?.length) h += `<h2>${opts.entriesTitle || 'What happened'}</h2><div class="card">${x.entries.map(e => `<div class="person">
+    <span class="who">${hl(e.who || '', q)}</span><span class="tag">${esc(CHN[e.channel] || e.channel || '')}${e.time ? ' · ' + esc(e.time) : ''}</span>
+    <div class="txt">${hl(e.what, q)}</div></div>`).join('')}</div>`;
+  if (x.recordings?.length) h += `<h2>Conversations</h2><div class="card">${x.recordings.map(r => `<div class="person">
+    <span class="who">${hl(r.title || r.who || '', q)}</span><span class="tag">${esc(CHN[r.source] || r.source || '')}${r.time ? ' · ' + esc(r.time) : ''}</span>
+    ${r.who && r.title ? `<div class="muted">${hl(r.who, q)}${r.location ? ' · ' + esc(r.location) : ''}</div>` : ''}
+    ${r.summary ? `<div class="txt">${hl(r.summary, q)}</div>` : ''}
+    ${r.transcript ? `<details><summary class="muted">Full transcript</summary><div class="txt muted">${hl(r.transcript, q)}</div></details>` : ''}</div>`).join('')}</div>`;
+  if (x.calls?.length) h += `<h2>Calls I made</h2><div class="card">${x.calls.map(c => `<p style="margin:6px 0">• ${hl(c, q)}</p>`).join('')}</div>`;
+  return h;
+}
+
+async function showBizList() {
+  $title.textContent = 'Business log';
+  bizDays = (await api('/api/days?side=business')).days;
+  if (!bizDays.length) { $main.innerHTML = '<div class="empty">No business notes yet. The hourly scan adds them here.</div>'; return; }
+  $main.innerHTML = bizDays.map(d => `<a class="card" href="#biz/${d.date}">
+    <div class="date">${esc(nice(d.date))}</div>
+    <div class="muted">${esc(d.summary) || 'No summary yet'}</div>
+    <div class="chips">${d.todo ? `<span class="chip">${d.todo} to do</span>` : ''}
+    ${d.entries ? `<span class="chip">${d.entries} note${d.entries > 1 ? 's' : ''}</span>` : ''}
+    ${d.recordings ? `<span class="chip">${d.recordings} conversation${d.recordings > 1 ? 's' : ''}</span>` : ''}</div></a>`).join('');
+}
+
+async function showBizDay(date) {
+  const r = await fetch('/api/day/' + date); if (r.status === 401) return location.href = '/login.html';
+  if (!bizDays.length) bizDays = (await api('/api/days?side=business')).days;
+  const i = bizDays.findIndex(x => x.date === date);
+  const newer = i > 0 ? bizDays[i - 1].date : null, older = i >= 0 ? bizDays[i + 1]?.date : bizDays.find(x => x.date < date)?.date;
+  $title.textContent = 'Business · ' + nice(date);
+  let h = `<div class="nav"><a class="btn" href="#biz">All days</a><span>
+    ${older ? `<a class="btn" href="#biz/${older}">‹ Older</a>` : ''} ${newer ? `<a class="btn" href="#biz/${newer}">Newer ›</a>` : ''}</span></div>`;
+  const d = r.ok ? await r.json() : {};
+  const body = sideHtml(d.business, $q.value.trim(), { entriesTitle: 'Business notes' });
+  h += body || '<div class="empty">No business notes for this day.</div>';
+  h += `<a class="btn write" href="#${date}">Personal journal for this day</a>`;
+  $main.innerHTML = h; scrollTo(0, 0);
+}
 
 async function api(u) {
   const r = await fetch(u, {credentials:'same-origin'});
@@ -67,16 +125,19 @@ async function showDay(date) {
       <div class="row" style="margin-top:8px"><label class="btn">📷 Add photos<input id="pics" type="file" accept="image/*" multiple hidden></label>
       <button class="btn primary" style="width:auto;margin:0" type="submit">Save</button></div>
       <p id="msg" class="muted"></p></form></div>`;
-  if (d.summary) h += `<div class="card">${hl(d.summary, q)}</div>`;
+  if (d.personal) h += sideHtml(d.personal, q, { entriesTitle: 'Personal notes' });
+  else if (d.summary) h += `<div class="card">${hl(d.summary, q)}</div>`;
   if (d.highlights.length) h += `<h2>Moments to remember</h2><div class="card">${d.highlights.map(x => `<p style="margin:6px 0">• ${hl(x, q)}</p>`).join('')}</div>`;
-  if (d.people.length) h += `<h2>Who I talked to</h2><div class="card">${d.people.map(p => `<div class="person">
+  if (!d.personal && d.people.length) h += `<h2>Who I talked to</h2><div class="card">${d.people.map(p => `<div class="person">
     <span class="who">${hl(p.name, q)}</span><span class="tag">${esc(CH[p.channel] || p.channel || '')}${p.time ? ' · ' + esc(p.time) : ''}</span>
     <div>${hl(p.summary, q)}</div></div>`).join('')}</div>`;
-  if (d.filed.length) h += `<h2>What got filed</h2><div class="card">${d.filed.map(f => `<div class="person">
+  if (!d.personal && d.filed.length) h += `<h2>What got filed</h2><div class="card">${d.filed.map(f => `<div class="person">
     <span class="tag" style="margin:0">${esc(WHERE[f.where] || f.where || '')}</span>
     <div>${hl(f.what, q)}${f.contact ? ` <span class="muted">(${hl(f.contact, q)})</span>` : ''}</div>
     ${f.link && /^https:\/\//.test(f.link) ? `<a href="${esc(f.link)}" class="muted" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('')}</div>`;
   h += mealsHtml(d, q) + visitsHtml(d, q);
+
+  if (d.business) h += `<a class="btn write" href="#biz/${date}">Business log for this day ›</a>`;
   if (!d.summary && !d.people.length && d.markdown) h += `<div class="card"><pre>${hl(d.markdown, q)}</pre></div>`;
   $main.innerHTML = h; scrollTo(0, 0);
   wireCompose(date); wirePlaces(date, () => showDay(date));
@@ -306,9 +367,10 @@ let t;
 async function search() {
   const q = $q.value.trim();
   if (q.length < 2) return route();
-  const { results } = await api('/api/search?q=' + encodeURIComponent(q));
+  const biz = isBiz();
+  const { results } = await api('/api/search?q=' + encodeURIComponent(q) + (biz ? '&side=business' : ''));
   $title.textContent = `${results.length} day${results.length === 1 ? '' : 's'} mention “${q}”`;
-  $main.innerHTML = results.length ? results.map(r => `<a class="card" href="#${r.date}">
+  $main.innerHTML = results.length ? results.map(r => `<a class="card" href="#${biz ? 'biz/' : ''}${r.date}">
     <div class="date">${esc(nice(r.date))}</div><div class="muted">${hl(r.snippet, q)}</div></a>`).join('')
     : '<div class="empty">Nothing found.</div>';
 }
@@ -316,6 +378,9 @@ $q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250
 
 function route() {
   const h = location.hash.slice(1);
+  tabs();
+  const bm = h.match(/^biz(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+  if (bm) return bm[1] ? showBizDay(bm[1]) : showBizList();
   const gm = h.match(/^growth(?:\/(\d{4}-\d{2}-\d{2}))?$/);
   const pm = h.match(/^places(?:\/(\d+))?$/);
   if (gm) showGrowth(gm[1]);

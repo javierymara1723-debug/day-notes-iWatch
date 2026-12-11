@@ -149,8 +149,25 @@ function listDates() {
   return [...set].sort().reverse();
 }
 
-function dayText(d) {
-  return [...d.notes.map(n => n.text), d.summary, d.markdown, ...d.highlights,
+// The hourly scan splits each day into a personal part and a business part (journal_sections.py on the Mac mini).
+// Both have { summary, mosa, entries[], todo[], recordings[], calls[] }. The Business log page shows only `business`.
+const SIDES = ['personal', 'business'];
+function sideText(x) {
+  if (!x || typeof x !== 'object') return [];
+  return [x.summary, x.mosa,
+    ...(x.entries || []).map(e => `${e.who || ''} ${e.what || ''}`),
+    ...(x.todo || []).map(t => t.text),
+    ...(x.recordings || []).map(r => `${r.who || ''} ${r.title || ''} ${r.summary || ''} ${r.transcript || ''}`),
+    ...(x.calls || [])].filter(Boolean);
+}
+function sideCounts(x) {
+  return { entries: x?.entries?.length || 0, todo: x?.todo?.length || 0, recordings: x?.recordings?.length || 0, calls: x?.calls?.length || 0 };
+}
+const hasSide = x => !!x && (x.summary || x.mosa || ['entries', 'todo', 'recordings', 'calls'].some(k => x[k]?.length));
+
+function dayText(d, side) {
+  if (side) return sideText(d[side]).join('\n');
+  return [...d.notes.map(n => n.text), d.summary, d.markdown, ...d.highlights, ...SIDES.flatMap(s => sideText(d[s])),
     ...d.people.map(p => `${p.name} ${p.channel || ''} ${p.summary || ''}`),
     ...d.filed.map(f => `${f.where || ''} ${f.what || ''} ${f.contact || ''}`),
     ...(d.places?.visits || []).map(v => `${v.name || ''} ${v.address || ''}`),
@@ -285,10 +302,20 @@ const server = http.createServer(async (req, res) => {
     return send(res, 302, '', 'text/plain', { Location: '/login.html' });
   }
 
+  if (p === '/api/days' && url.searchParams.get('side') === 'business') {
+    const days = [];
+    for (const date of listDates()) {
+      const b = readDay(date)?.business;
+      if (!hasSide(b)) continue;
+      const first = b.entries?.[0]?.what || b.todo?.[0]?.text || '';
+      days.push({ date, summary: String(b.summary || first).slice(0, 200), ...sideCounts(b) });
+    }
+    return send(res, 200, { days });
+  }
   if (p === '/api/days') {
     const days = listDates().map(date => {
       const d = readDay(date) || { people: [], filed: [] };
-      const sum = d.summary || (d.markdown || '').replace(/^#.*$/gm, '').trim();
+      const sum = d.personal?.summary || d.summary || (d.markdown || '').replace(/^#.*$/gm, '').trim();
       const first = d.notes?.[0]?.text || '';
       const meals = (d.places?.meals || []).filter(m => !m.notMeal).length, stops = (d.places?.visits || []).filter(v => !v.home).length;
       return { date, summary: (sum || first).slice(0, 200), people: d.people.length, filed: d.filed.length, notes: d.notes?.length || 0, meals, stops };
@@ -390,11 +417,12 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const side = url.searchParams.get('side') === 'business' ? 'business' : '';
     if (q.length < 2) return send(res, 200, { results: [] });
     const results = [];
     for (const date of listDates()) {
       const d = readDay(date); if (!d) continue;
-      const text = dayText(d);
+      const text = dayText(d, side);
       if (text.toLowerCase().includes(q)) results.push({ date, snippet: snippet(text, q) });
     }
     return send(res, 200, { results });
