@@ -21,6 +21,13 @@ plus his own written entries and photos. Search across every day. Passcode requi
 - Weigh-ins typed on the page go to `weights.json` and win over the scan for that day.
 - The weekly review answers are saved as an own entry starting with "Weekly review".
 
+## Places and meals
+
+The hourly Mac mini job in `mac/` sends `YYYY-MM-DD.places.json` (stops from the Bee's location, and meal guesses with
+nearby restaurants and who was heard there). Day pages show "Meals out" (tap the right restaurant, type another, or
+"Not a meal") and "Where I went" (tap "Name this place"). "Where I spend my time" ranks places over a week, month or
+3 months.
+
 ## Business log (`#biz`)
 - Day entries may carry `personal` and `business` parts (built on the Mac mini by journal_sections.py):
   `{ summary, mosa, entries:[{time,who,channel,what,id}], todo:[{id,text,due,who,from}], recordings:[{time,source,who,title,summary,transcript,location}], calls:[...] }`.

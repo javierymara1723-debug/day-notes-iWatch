@@ -65,7 +65,7 @@ function cookie(req, name) {
 const fails = { n: 0, until: 0, locks: 0 };
 
 // ---- journal data ----
-const DATE_RE = /^(\d{4}-\d{2}-\d{2})\.(notes\.json|json|md)$/;
+const DATE_RE = /^(\d{4}-\d{2}-\d{2})\.(places\.json|notes\.json|json|md)$/;
 // Growth tracking settings (family names, weight goal) live in the data folder, not in this public code.
 const SETTINGS_FILE = 'growth-settings.json', WEIGHTS_FILE = 'weights.json';
 
@@ -78,9 +78,11 @@ function readDay(date) {
   }
   if (!day && fs.existsSync(m)) day = { date, markdown: fs.readFileSync(m, 'utf8') };
   const notes = readNotes(date);
-  if (!day && !notes.length) return null;
+  const places = readPlaces(date);
+  if (!day && !notes.length && !places) return null;
   day ||= { date };
   day.notes = notes;
+  day.places = places;
   day.date = date;
   day.people ||= []; day.filed ||= []; day.highlights ||= [];
   if (!day.markdown && fs.existsSync(m)) day.markdown = fs.readFileSync(m, 'utf8');
@@ -93,6 +95,50 @@ function readNotes(date) { try { return JSON.parse(fs.readFileSync(notesPath(dat
 function writeNotes(date, notes) {
   const tmp = notesPath(date) + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(notes, null, 2)); fs.renameSync(tmp, notesPath(date));
+}
+
+// ---- places and meals ----
+// The Mac mini sends YYYY-MM-DD.places.json each hour: { visits:[{id,start,end,minutes,lat,lon,address,home}],
+// meals:[{id,meal,start,end,lat,lon,address,with:[names],heard:[cues],candidates:[{name,kind,meters}],guess}] }.
+// George's own choices live in files the upload never touches: meal-picks.json and place-names.json.
+const PICKS_FILE = 'meal-picks.json', NAMES_FILE = 'place-names.json';
+function meters(a, b) {
+  const R = 6371000, r = x => x * Math.PI / 180;
+  const dl = r(b.lat - a.lat), dn = r(b.lon - a.lon);
+  const h = Math.sin(dl / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dn / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function placeName(pt, names) {
+  let best = null;
+  for (const n of names) { const d = meters(pt, n); if (d <= 150 && (!best || d < best.d)) best = { d, name: n.name }; }
+  return best?.name || null;
+}
+function readPlaces(date) {
+  const raw = readJson(`${date}.places.json`, null);
+  if (!raw) return null;
+  const picks = readJson(PICKS_FILE, {}), names = readJson(NAMES_FILE, []);
+  const meals = (raw.meals || []).map(m => {
+    const pk = picks[`${date}/${m.id}`];
+    return { ...m, pick: pk?.pick ?? null, notMeal: !!pk?.notMeal, confirmed: !!pk };
+  });
+  // A stop is named by George's place names first, then by the restaurant he picked for a meal there.
+  const picked = id => meals.find(m => m.id === id && m.pick)?.pick || null;
+  const visits = (raw.visits || []).map(v => ({ ...v, name: placeName(v, names) || picked(v.id) || (v.home ? 'Home' : null) }));
+  return { visits, meals };
+}
+// Where George spends his time: total minutes per place over the last N days (home included).
+function topPlaces(end, n) {
+  const names = readJson(NAMES_FILE, []), byKey = {};
+  for (let i = 0; i < n; i++) {
+    const date = addDays(end, -i), pl = readPlaces(date);
+    for (const v of pl?.visits || []) {
+      const label = v.name || v.address || 'Unknown place';
+      const k = label.toLowerCase();
+      const e = byKey[k] ||= { name: label, named: !!v.name, address: v.address, lat: v.lat, lon: v.lon, minutes: 0, visits: 0, days: new Set() };
+      e.minutes += Number(v.minutes) || 0; e.visits++; e.days.add(date);
+    }
+  }
+  return Object.values(byKey).map(e => ({ ...e, days: e.days.size })).sort((a, b) => b.minutes - a.minutes);
 }
 
 function listDates() {
@@ -123,7 +169,9 @@ function dayText(d, side) {
   if (side) return sideText(d[side]).join('\n');
   return [...d.notes.map(n => n.text), d.summary, d.markdown, ...d.highlights, ...SIDES.flatMap(s => sideText(d[s])),
     ...d.people.map(p => `${p.name} ${p.channel || ''} ${p.summary || ''}`),
-    ...d.filed.map(f => `${f.where || ''} ${f.what || ''} ${f.contact || ''}`)].filter(Boolean).join('\n');
+    ...d.filed.map(f => `${f.where || ''} ${f.what || ''} ${f.contact || ''}`),
+    ...(d.places?.visits || []).map(v => `${v.name || ''} ${v.address || ''}`),
+    ...(d.places?.meals || []).filter(m => !m.notMeal).map(m => `${m.meal} ${m.pick || m.guess || ''} ${(m.with || []).join(' ')}`)].filter(Boolean).join('\n');
 }
 
 function snippet(text, q) {
@@ -223,14 +271,14 @@ const server = http.createServer(async (req, res) => {
     return send(res, 401, { error: 'Wrong password' });
   }
   // The Mac mini sends each day's entry here: PUT /api/upload/2026-12-04.json with "Authorization: Bearer <UPLOAD_TOKEN>".
-  const um = p.match(/^\/api\/upload\/(\d{4}-\d{2}-\d{2})\.(json|md)$/);
+  const um = p.match(/^\/api\/upload\/(\d{4}-\d{2}-\d{2})\.(places\.json|json|md)$/);
   if (um && (req.method === 'PUT' || req.method === 'POST')) {
     const auth = req.headers.authorization || '';
     const want = 'Bearer ' + UPLOAD_TOKEN;
     if (!UPLOAD_TOKEN || auth.length !== want.length || !crypto.timingSafeEqual(Buffer.from(auth), Buffer.from(want)))
       return send(res, 401, { error: 'bad token' });
     const body = await readBody(req, 5e6);
-    if (um[2] === 'json') { try { JSON.parse(body); } catch { return send(res, 400, { error: 'not valid JSON' }); } }
+    if (um[2] !== 'md') { try { JSON.parse(body); } catch { return send(res, 400, { error: 'not valid JSON' }); } }
     const tmp = path.join(JOURNAL_DIR, `.${um[1]}.${um[2]}.tmp`);
     fs.writeFileSync(tmp, body); fs.renameSync(tmp, path.join(JOURNAL_DIR, `${um[1]}.${um[2]}`));
     return send(res, 200, { ok: true, saved: `${um[1]}.${um[2]}` });
@@ -269,7 +317,8 @@ const server = http.createServer(async (req, res) => {
       const d = readDay(date) || { people: [], filed: [] };
       const sum = d.personal?.summary || d.summary || (d.markdown || '').replace(/^#.*$/gm, '').trim();
       const first = d.notes?.[0]?.text || '';
-      return { date, summary: (sum || first).slice(0, 200), people: d.people.length, filed: d.filed.length, notes: d.notes?.length || 0 };
+      const meals = (d.places?.meals || []).filter(m => !m.notMeal).length, stops = (d.places?.visits || []).filter(v => !v.home).length;
+      return { date, summary: (sum || first).slice(0, 200), people: d.people.length, filed: d.filed.length, notes: d.notes?.length || 0, meals, stops };
     });
     return send(res, 200, { days });
   }
@@ -330,6 +379,40 @@ const server = http.createServer(async (req, res) => {
     list.push({ date, lbs, saved: new Date().toISOString() }); list.sort((a, b) => a.date < b.date ? -1 : 1);
     writeJson(WEIGHTS_FILE, list);
     return send(res, 200, { ok: true });
+  }
+
+  // George confirms or changes a meal guess: { pick: "Olive Garden" } or { notMeal: true }; { undo: true } clears it.
+  const mm = p.match(/^\/api\/meal\/(\d{4}-\d{2}-\d{2})\/([a-z0-9-]{1,40})$/);
+  if (mm && req.method === 'POST') {
+    let b = {}; try { b = JSON.parse(await readBody(req)); } catch {}
+    const picks = readJson(PICKS_FILE, {}), key = `${mm[1]}/${mm[2]}`;
+    if (b.undo) delete picks[key];
+    else {
+      const pick = String(b.pick || '').trim().slice(0, 120);
+      if (!pick && !b.notMeal) return send(res, 400, { error: 'Pick a place or type one' });
+      picks[key] = { pick: b.notMeal ? null : pick, notMeal: !!b.notMeal, at: new Date().toISOString() };
+    }
+    writeJson(PICKS_FILE, picks);
+    return send(res, 200, { ok: true });
+  }
+  // George names a place ("Home", "Office", "Mom's house"); every visit within 150 m gets that name.
+  if (p === '/api/place-name' && req.method === 'POST') {
+    let b = {}; try { b = JSON.parse(await readBody(req)); } catch {}
+    const lat = Number(b.lat), lon = Number(b.lon), name = String(b.name || '').trim().slice(0, 80);
+    if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || !name) return send(res, 400, { error: 'Type a name' });
+    const names = readJson(NAMES_FILE, []).filter(n => meters(n, { lat, lon }) > 150);
+    names.push({ lat, lon, name }); writeJson(NAMES_FILE, names);
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/places') {
+    const end = url.searchParams.get('end') || '', n = Math.min(365, Math.max(1, Number(url.searchParams.get('days')) || 30));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return send(res, 400, { error: 'end date needed' });
+    const meals = [];
+    for (let i = 0; i < n; i++) {
+      const date = addDays(end, -i);
+      for (const m of readPlaces(date)?.meals || []) if (!m.notMeal) meals.push({ date, meal: m.meal, place: m.pick || m.guess, confirmed: m.confirmed, with: m.with || [] });
+    }
+    return send(res, 200, { end, days: n, places: topPlaces(end, n).slice(0, 25), meals });
   }
 
   if (p === '/api/search') {
