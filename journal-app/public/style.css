@@ -30,3 +30,7 @@ textarea{width:100%;min-height:110px;font:inherit;padding:11px 14px;border-radiu
 .week .on{background:var(--accent);color:#fff}.week .off{background:transparent;border:1px solid var(--line)}
 input[type=number]{flex:1;font-size:17px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+.tabs{display:flex;gap:6px;margin:0 0 8px}.tabs a{flex:1;text-align:center;text-decoration:none;color:var(--muted);font-size:15px;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
+.tabs a.on{background:var(--accent);border-color:var(--accent);color:#fff}
+details summary{cursor:pointer;margin-top:6px}
+.card a:not(.btn){color:var(--accent)}

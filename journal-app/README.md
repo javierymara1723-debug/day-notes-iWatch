@@ -20,3 +20,10 @@ plus his own written entries and photos. Search across every day. Passcode requi
   Names and goals stay out of this (public) code.
 - Weigh-ins typed on the page go to `weights.json` and win over the scan for that day.
 - The weekly review answers are saved as an own entry starting with "Weekly review".
+
+## Business log (`#biz`)
+- Day entries may carry `personal` and `business` parts (built on the Mac mini by journal_sections.py):
+  `{ summary, mosa, entries:[{time,who,channel,what,id}], todo:[{id,text,due,who,from}], recordings:[{time,source,who,title,summary,transcript,location}], calls:[...] }`.
+- The Personal journal tab shows `personal` (and hides the mixed top-level people/filed lists when it exists).
+  The Business log tab (`GET /api/days?side=business`, `GET /api/search?side=business`) shows only `business`.
+- These notes used to be Google Calendar events; since 2026-12-10 they come here instead.
