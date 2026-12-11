@@ -1,0 +1,316 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Journal</title><meta name="robots" content="noindex"><link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Journal">
+<meta name="apple-mobile-web-app-status-bar-style" content="default"></head>
+<body>
+<header><h1 id="title">Journal</h1>
+<nav class="tabs"><a id="tab-me" href="#">Personal journal</a><a id="tab-biz" href="#biz">Business log</a></nav>
+<input id="q" type="search" placeholder="Search every day, e.g. Almaraz" autocomplete="off"></header>
+<main id="main"></main>
+<script>
+const $main = document.getElementById('main'), $q = document.getElementById('q'), $title = document.getElementById('title');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nice = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {weekday:'long', month:'long', day:'numeric', year:'numeric'});
+const CH = {text:'Text', bee:'In person', call:'Call'};
+const WHERE = {crm:'Marva CRM', calendar:'Calendar'};
+let days = [], bizDays = [];
+const isBiz = () => location.hash.startsWith('#biz');
+function tabs() {
+  document.getElementById('tab-me').classList.toggle('on', !isBiz());
+  document.getElementById('tab-biz').classList.toggle('on', isBiz());
+  $q.placeholder = isBiz() ? 'Search the business log, e.g. Almaraz' : 'Search every day, e.g. Almaraz';
+}
+const CHN = {whatsapp:'WhatsApp', text:'Text', bee:'In person', email:'Email', call:'Call'};
+// Personal or business part of a day, built by the hourly scan. Shared by both pages.
+function sideHtml(x, q, opts = {}) {
+  if (!x) return '';
+  let h = '';
+  if (x.summary) h += `<div class="card">${hl(x.summary, q)}</div>`;
+  if (x.mosa) h += `<h2>Today with Mosa</h2><div class="card txt">${hl(x.mosa, q)}</div>`;
+  const todo = (x.todo || []).slice().sort((a, b) => (b.from === 'needs-you') - (a.from === 'needs-you'));
+  if (todo.length) h += `<h2>${opts.todoTitle || 'To do'}</h2><div class="card">${todo.map(t => {
+    const crm = /unlinked (https:\/\/crm\.marvaroofing\.com\/\S+)/.exec(t.from || '');
+    return `<div class="person">${t.from === 'needs-you' ? '<span class="tag warn" style="margin:0 6px 0 0">Needs you</span>' : ''}${hl(t.text, q)}
+      <div class="muted">${t.due ? 'Due ' + esc(short(t.due)) : ''}${t.who ? ' · ' + esc(t.who) : ''}${crm ? ` · <a href="${esc(crm[1])}" target="_blank" rel="noopener">Link in CRM</a>` : ''}</div></div>`;
+  }).join('')}</div>`;
+  if (x.entries?.length) h += `<h2>${opts.entriesTitle || 'What happened'}</h2><div class="card">${x.entries.map(e => `<div class="person">
+    <span class="who">${hl(e.who || '', q)}</span><span class="tag">${esc(CHN[e.channel] || e.channel || '')}${e.time ? ' · ' + esc(e.time) : ''}</span>
+    <div class="txt">${hl(e.what, q)}</div></div>`).join('')}</div>`;
+  if (x.recordings?.length) h += `<h2>Conversations</h2><div class="card">${x.recordings.map(r => `<div class="person">
+    <span class="who">${hl(r.title || r.who || '', q)}</span><span class="tag">${esc(CHN[r.source] || r.source || '')}${r.time ? ' · ' + esc(r.time) : ''}</span>
+    ${r.who && r.title ? `<div class="muted">${hl(r.who, q)}${r.location ? ' · ' + esc(r.location) : ''}</div>` : ''}
+    ${r.summary ? `<div class="txt">${hl(r.summary, q)}</div>` : ''}
+    ${r.transcript ? `<details><summary class="muted">Full transcript</summary><div class="txt muted">${hl(r.transcript, q)}</div></details>` : ''}</div>`).join('')}</div>`;
+  if (x.calls?.length) h += `<h2>Calls I made</h2><div class="card">${x.calls.map(c => `<p style="margin:6px 0">• ${hl(c, q)}</p>`).join('')}</div>`;
+  return h;
+}
+
+async function showBizList() {
+  $title.textContent = 'Business log';
+  bizDays = (await api('/api/days?side=business')).days;
+  if (!bizDays.length) { $main.innerHTML = '<div class="empty">No business notes yet. The hourly scan adds them here.</div>'; return; }
+  $main.innerHTML = bizDays.map(d => `<a class="card" href="#biz/${d.date}">
+    <div class="date">${esc(nice(d.date))}</div>
+    <div class="muted">${esc(d.summary) || 'No summary yet'}</div>
+    <div class="chips">${d.todo ? `<span class="chip">${d.todo} to do</span>` : ''}
+    ${d.entries ? `<span class="chip">${d.entries} note${d.entries > 1 ? 's' : ''}</span>` : ''}
+    ${d.recordings ? `<span class="chip">${d.recordings} conversation${d.recordings > 1 ? 's' : ''}</span>` : ''}</div></a>`).join('');
+}
+
+async function showBizDay(date) {
+  const r = await fetch('/api/day/' + date); if (r.status === 401) return location.href = '/login.html';
+  if (!bizDays.length) bizDays = (await api('/api/days?side=business')).days;
+  const i = bizDays.findIndex(x => x.date === date);
+  const newer = i > 0 ? bizDays[i - 1].date : null, older = i >= 0 ? bizDays[i + 1]?.date : bizDays.find(x => x.date < date)?.date;
+  $title.textContent = 'Business · ' + nice(date);
+  let h = `<div class="nav"><a class="btn" href="#biz">All days</a><span>
+    ${older ? `<a class="btn" href="#biz/${older}">‹ Older</a>` : ''} ${newer ? `<a class="btn" href="#biz/${newer}">Newer ›</a>` : ''}</span></div>`;
+  const d = r.ok ? await r.json() : {};
+  const body = sideHtml(d.business, $q.value.trim(), { entriesTitle: 'Business notes' });
+  h += body || '<div class="empty">No business notes for this day.</div>';
+  h += `<a class="btn write" href="#${date}">Personal journal for this day</a>`;
+  $main.innerHTML = h; scrollTo(0, 0);
+}
+
+async function api(u) {
+  const r = await fetch(u, {credentials:'same-origin'});
+  if (r.status === 401) { location.href = '/login.html'; throw 0; }
+  return r.json();
+}
+function hl(text, q) {
+  const t = esc(text); if (!q) return t;
+  const i = t.toLowerCase().indexOf(esc(q).toLowerCase()); if (i < 0) return t;
+  return t.slice(0, i) + '<mark>' + t.slice(i, i + esc(q).length) + '</mark>' + t.slice(i + esc(q).length);
+}
+
+async function showList() {
+  $title.textContent = 'Journal';
+  days = (await api('/api/days')).days;
+  const write = `<a class="btn primary write" href="#${today()}">＋ Write in today's journal</a>
+    <a class="btn write" href="#growth">My week: health, family, faith</a>`;
+  if (!days.length) { $main.innerHTML = write + '<div class="empty">No days yet. Write your first entry, or wait for the hourly scan.</div>'; return; }
+  $main.innerHTML = write + days.map(d => `<a class="card" href="#${d.date}">
+    <div class="date">${esc(nice(d.date))}</div>
+    <div class="muted">${esc(d.summary) || 'No summary yet'}</div>
+    <div class="chips">${d.people ? `<span class="chip">${d.people} conversation${d.people>1?'s':''}</span>` : ''}
+    ${d.filed ? `<span class="chip">${d.filed} filed</span>` : ''}
+    ${d.notes ? `<span class="chip">${d.notes} of my entries</span>` : ''}</div></a>`).join('');
+}
+
+async function showDay(date) {
+  const r = await fetch('/api/day/' + date); if (r.status === 401) return location.href = '/login.html';
+  if (!days.length) days = (await api('/api/days')).days;
+  let i = days.findIndex(x => x.date === date);
+  if (i < 0) i = days.findIndex(x => x.date < date) - 0.5;
+  const newer = days[Math.ceil(i - 1)]?.date, older = days[Math.floor(i + 1)]?.date;
+  $title.textContent = nice(date);
+  const nav = `<div class="nav"><a class="btn" href="#">All days</a><span>
+    ${older ? `<a class="btn" href="#${older}">‹ Older</a>` : ''} ${newer ? `<a class="btn" href="#${newer}">Newer ›</a>` : ''}</span></div>`;
+  const d = r.ok ? await r.json() : { date, people: [], filed: [], highlights: [], notes: [] };
+  const q = $q.value.trim();
+  let h = nav;
+  h += `<h2>My entries</h2><div class="card">${d.notes.map(n => `<div class="note" data-id="${n.id}">
+    <div class="row"><span class="muted">${esc(n.time || '')}</span><button class="link" data-del="${n.id}">Delete</button></div>
+    ${n.text ? `<div class="txt">${hl(n.text, q)}</div>` : ''}
+    ${(n.photos || []).map(ph => `<a href="/api/photo/${date}/${ph}.jpg" target="_blank"><img class="photo" loading="lazy" src="/api/photo/${date}/${ph}.jpg" alt=""></a>`).join('')}
+    </div>`).join('')}
+    <form id="compose" ${d.notes.length ? 'style="border-top:1px solid var(--line);padding-top:12px"' : ''}>
+      <textarea id="txt" placeholder="What happened today? What do you want to remember?"></textarea>
+      <div id="thumbs" class="thumbs"></div>
+      <div class="row" style="margin-top:8px"><label class="btn">📷 Add photos<input id="pics" type="file" accept="image/*" multiple hidden></label>
+      <button class="btn primary" style="width:auto;margin:0" type="submit">Save</button></div>
+      <p id="msg" class="muted"></p></form></div>`;
+  if (d.personal) h += sideHtml(d.personal, q, { entriesTitle: 'Personal notes' });
+  else if (d.summary) h += `<div class="card">${hl(d.summary, q)}</div>`;
+  if (d.highlights.length) h += `<h2>Moments to remember</h2><div class="card">${d.highlights.map(x => `<p style="margin:6px 0">• ${hl(x, q)}</p>`).join('')}</div>`;
+  if (!d.personal && d.people.length) h += `<h2>Who I talked to</h2><div class="card">${d.people.map(p => `<div class="person">
+    <span class="who">${hl(p.name, q)}</span><span class="tag">${esc(CH[p.channel] || p.channel || '')}${p.time ? ' · ' + esc(p.time) : ''}</span>
+    <div>${hl(p.summary, q)}</div></div>`).join('')}</div>`;
+  if (!d.personal && d.filed.length) h += `<h2>What got filed</h2><div class="card">${d.filed.map(f => `<div class="person">
+    <span class="tag" style="margin:0">${esc(WHERE[f.where] || f.where || '')}</span>
+    <div>${hl(f.what, q)}${f.contact ? ` <span class="muted">(${hl(f.contact, q)})</span>` : ''}</div>
+    ${f.link && /^https:\/\//.test(f.link) ? `<a href="${esc(f.link)}" class="muted" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('')}</div>`;
+  if (d.business) h += `<a class="btn write" href="#biz/${date}">Business log for this day ›</a>`;
+  if (!d.summary && !d.people.length && d.markdown) h += `<div class="card"><pre>${hl(d.markdown, q)}</pre></div>`;
+  $main.innerHTML = h; scrollTo(0, 0);
+  wireCompose(date);
+}
+
+function today() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {timeZone:'America/Chicago', year:'numeric', month:'2-digit', day:'2-digit'})
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+// Shrink a photo to max 2000px JPEG on the phone before sending (also turns iPhone HEIC into JPEG).
+async function toJpeg(file) {
+  const img = await createImageBitmap(file, {imageOrientation: 'from-image'}).catch(() => null);
+  let bmp = img;
+  if (!bmp) { bmp = new Image(); bmp.src = URL.createObjectURL(file); await bmp.decode(); }
+  const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+}
+
+function wireCompose(date) {
+  const form = document.getElementById('compose'); if (!form) return;
+  const pics = document.getElementById('pics'), thumbs = document.getElementById('thumbs'), msg = document.getElementById('msg');
+  let files = [];
+  pics.onchange = () => { files = files.concat([...pics.files]); pics.value = '';
+    thumbs.innerHTML = files.map(f => `<img src="${URL.createObjectURL(f)}" alt="">`).join(''); };
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const text = document.getElementById('txt').value.trim();
+    if (!text && !files.length) { msg.textContent = 'Write something or add a photo.'; return; }
+    form.querySelector('[type=submit]').disabled = true;
+    const photos = [];
+    for (let i = 0; i < files.length; i++) {
+      msg.textContent = `Uploading photo ${i + 1} of ${files.length}…`;
+      const r = await fetch('/api/photo/' + date, {method: 'POST', headers: {'Content-Type': 'image/jpeg'}, body: await toJpeg(files[i])});
+      if (!r.ok) { msg.textContent = 'A photo did not upload. Try again.'; form.querySelector('[type=submit]').disabled = false; return; }
+      photos.push((await r.json()).id);
+    }
+    const time = new Date().toLocaleTimeString('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit'});
+    const r = await fetch('/api/note/' + date, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, photos, time})});
+    if (!r.ok) { msg.textContent = (await r.json()).error; form.querySelector('[type=submit]').disabled = false; return; }
+    days = []; showDay(date);
+  };
+  $main.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; return; }
+    await fetch(`/api/note/${date}/${b.dataset.del}`, {method: 'DELETE'}); days = []; showDay(date);
+  });
+}
+
+
+// ---- Growth page: weight trend, family time, faith, learning, weekly review ----
+const short = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric'});
+const wk = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {weekday:'short'});
+function shift(date, n) { const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+const QUESTIONS = ['Best moment as a husband this week', 'Best moment as a father this week', 'One thing to do better next week'];
+
+function weightChart(g) {
+  const goal = g.settings.weight, pts = g.weights;
+  if (!goal && !pts.length) return '';
+  const x0 = goal?.startDate || pts[0].date, x1 = goal?.goalDate || pts[pts.length - 1].date;
+  const span = Math.max(1, (new Date(x1) - new Date(x0)) / 864e5);
+  const vals = [...pts.map(p => p.lbs), goal?.start, goal?.goal].filter(v => v > 0);
+  const lo = Math.floor(Math.min(...vals) - 2), hi = Math.ceil(Math.max(...vals) + 2);
+  const W = 640, H = 300, L = 52, R = 12, T = 14, B = 34;
+  const X = d => L + (W - L - R) * Math.min(1, Math.max(0, (new Date(d) - new Date(x0)) / 864e5 / span));
+  const Y = v => T + (H - T - B) * (hi - v) / (hi - lo);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Weight trend">`;
+  for (let v = Math.ceil(lo / 5) * 5; v <= hi; v += 5)
+    svg += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 8}" y="${Y(v) + 7}" class="axis" text-anchor="end">${v}</text>`;
+  if (goal) svg += `<line x1="${X(x0)}" y1="${Y(goal.start)}" x2="${X(x1)}" y2="${Y(goal.goal)}" class="target"/>`;
+  if (pts.length > 1) svg += `<polyline class="actual" points="${pts.map(p => `${X(p.date)},${Y(p.lbs)}`).join(' ')}"/>`;
+  svg += pts.map(p => `<circle cx="${X(p.date)}" cy="${Y(p.lbs)}" r="6" class="dot"><title>${short(p.date)}: ${p.lbs} lbs</title></circle>`).join('');
+  svg += `<text x="${L}" y="${H - 6}" class="axis">${short(x0)}</text><text x="${W - R}" y="${H - 6}" class="axis" text-anchor="end">${short(x1)}</text></svg>`;
+  return svg;
+}
+
+function weightStatus(g) {
+  const goal = g.settings.weight, pts = g.weights, lastW = pts[pts.length - 1];
+  if (!lastW) return 'No weigh-ins yet. Saturday mornings, say your weight near the Bee or type it below.';
+  let s = `Latest: <b>${lastW.lbs} lbs</b> on ${short(lastW.date)}.`;
+  if (goal) {
+    const lost = Math.round((goal.start - lastW.lbs) * 10) / 10, left = Math.round((lastW.lbs - goal.goal) * 10) / 10;
+    const frac = (new Date(lastW.date) - new Date(goal.startDate)) / (new Date(goal.goalDate) - new Date(goal.startDate));
+    const should = Math.round((goal.start - (goal.start - goal.goal) * Math.max(0, frac)) * 10) / 10;
+    s += ` ${lost >= 0 ? `Down ${lost}` : `Up ${-lost}`} since you started, ${left > 0 ? `${left} to go` : 'goal reached!'}.`;
+    s += lastW.lbs <= should ? ` <span class="good">On track</span> (target for that day was ${should}).` : ` <span class="warn">${Math.round((lastW.lbs - should) * 10) / 10} lbs behind the line</span> (target ${should}).`;
+  }
+  return s;
+}
+
+async function showGrowth(end) {
+  end ||= today();
+  $title.textContent = 'My week';
+  const g = await api('/api/growth?end=' + end);
+  const start = shift(end, -6);
+  const nav = `<div class="nav"><a class="btn" href="#">All days</a><span>
+    <a class="btn" href="#growth/${shift(end, -7)}">‹ Week before</a>${end < today() ? ` <a class="btn" href="#growth/${shift(end, 7) > today() ? today() : shift(end, 7)}">Next ›</a>` : ''}</span></div>`;
+  let h = nav + `<p class="muted" style="margin:0 0 10px">${short(start)} to ${short(end)}</p>`;
+
+  h += `<h2>Health</h2><div class="card">${weightChart(g)}<p>${weightStatus(g)}</p>
+    <form id="wform" class="row"><input id="lbs" type="number" step="0.1" inputmode="decimal" placeholder="Weight, e.g. 200.4">
+    <button class="btn" type="submit">Log weigh-in</button></form><p id="wmsg" class="muted"></p>`;
+  const walks = g.week.filter(d => d.walk === true).length, known = g.week.filter(d => d.walk !== null).length;
+  h += `<p>Walks: ${known ? `<b>${walks} of 7 days</b>` : 'not tracked yet this week'}
+    <span class="week">${g.week.map(d => `<span title="${wk(d.date)}" class="${d.walk === true ? 'on' : d.walk === false ? 'off' : ''}">${wk(d.date)[0]}</span>`).join('')}</span></p></div>`;
+
+  const fam = g.week.flatMap(d => d.family.map(f => ({...f, date: d.date})));
+  const byName = {}; for (const f of fam) (byName[f.name] ||= []).push(f);
+  h += `<h2>Family time</h2><div class="card">`;
+  if (g.lastContact.length) h += g.lastContact.map(c => {
+    const items = byName[c.name] || [];
+    const badge = c.days === null ? '<span class="tag warn">nothing yet</span>' : c.days >= 14 ? `<span class="tag warn">${c.days} days</span>`
+      : c.days === 0 ? '<span class="tag good">today</span>' : `<span class="tag">${c.days} day${c.days > 1 ? 's' : ''} ago</span>`;
+    return `<div class="person"><span class="who">${esc(c.name)}</span> ${badge}
+      ${items.map(f => `<div class="muted">${wk(f.date)}: ${esc(f.what)}</div>`).join('')}</div>`;
+  }).join('');
+  else if (fam.length) h += Object.entries(byName).map(([n, items]) => `<div class="person"><span class="who">${esc(n)}</span>
+      ${items.map(f => `<div class="muted">${wk(f.date)}: ${esc(f.what)}</div>`).join('')}</div>`).join('');
+  else h += '<p class="muted">Nothing logged yet this week.</p>';
+  h += `</div>`;
+
+  const faith = g.week.flatMap(d => d.faith.map(f => ({...f, date: d.date})));
+  h += `<h2>Church and Bible</h2><div class="card">${faith.length ? faith.map(f => `<p style="margin:6px 0">${wk(f.date)} · <span class="tag" style="margin:0">${esc(f.kind || '')}</span> ${esc(f.what)}</p>`).join('')
+    : '<p class="muted">Nothing logged yet this week.</p>'}</div>`;
+  const learn = g.week.flatMap(d => d.learning.map(x => ({what: x, date: d.date})));
+  h += `<h2>Learning</h2><div class="card">${learn.length ? learn.map(f => `<p style="margin:6px 0">${wk(f.date)} · ${esc(f.what)}</p>`).join('')
+    : '<p class="muted">Nothing logged yet this week.</p>'}</div>`;
+
+  h += `<h2>How did I do?</h2><div class="card">`;
+  if (g.reflection.length) h += g.reflection.map(n => `<div class="txt">${esc(n.text.replace(/^weekly review\s*/i, ''))}</div>`).join('<hr>');
+  else h += `<form id="rform">${QUESTIONS.map((q, i) => `<label class="muted">${q}?</label><textarea id="q${i}" style="min-height:70px;margin-bottom:8px"></textarea>`).join('')}
+    <button class="btn primary" type="submit">Save to my journal</button><p id="rmsg" class="muted"></p></form>`;
+  h += `</div>`;
+  $main.innerHTML = h; scrollTo(0, 0);
+
+  document.getElementById('wform').onsubmit = async ev => {
+    ev.preventDefault();
+    const r = await fetch('/api/weight', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({date: end === today() ? today() : end, lbs: document.getElementById('lbs').value})});
+    if (!r.ok) { document.getElementById('wmsg').textContent = (await r.json()).error; return; }
+    showGrowth(end);
+  };
+  const rf = document.getElementById('rform');
+  if (rf) rf.onsubmit = async ev => {
+    ev.preventDefault();
+    const parts = QUESTIONS.map((q, i) => [q, document.getElementById('q' + i).value.trim()]).filter(x => x[1]);
+    if (!parts.length) { document.getElementById('rmsg').textContent = 'Answer at least one.'; return; }
+    const text = 'Weekly review\n' + parts.map(([q, a]) => `${q}: ${a}`).join('\n');
+    const time = new Date().toLocaleTimeString('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit'});
+    await fetch('/api/note/' + end, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, time, photos: []})});
+    days = []; showGrowth(end);
+  };
+}
+
+let t;
+async function search() {
+  const q = $q.value.trim();
+  if (q.length < 2) return route();
+  const biz = isBiz();
+  const { results } = await api('/api/search?q=' + encodeURIComponent(q) + (biz ? '&side=business' : ''));
+  $title.textContent = `${results.length} day${results.length === 1 ? '' : 's'} mention “${q}”`;
+  $main.innerHTML = results.length ? results.map(r => `<a class="card" href="#${biz ? 'biz/' : ''}${r.date}">
+    <div class="date">${esc(nice(r.date))}</div><div class="muted">${hl(r.snippet, q)}</div></a>`).join('')
+    : '<div class="empty">Nothing found.</div>';
+}
+$q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250); });
+
+function route() {
+  const h = location.hash.slice(1);
+  tabs();
+  const bm = h.match(/^biz(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+  if (bm) return bm[1] ? showBizDay(bm[1]) : showBizList();
+  const gm = h.match(/^growth(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+  if (gm) showGrowth(gm[1]);
+  else if (/^\d{4}-\d{2}-\d{2}$/.test(h)) showDay(h); else showList();
+}
+addEventListener('hashchange', route);
+route();
+</script></body></html>
