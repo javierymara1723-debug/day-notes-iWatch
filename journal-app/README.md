@@ -13,6 +13,20 @@ plus his own written entries and photos. Search across every day. Passcode requi
 - The Mac mini sends each day: `curl -X PUT -H "Authorization: Bearer $UPLOAD_TOKEN" --data-binary @2026-12-04.json https://<host>/api/upload/2026-12-04.json`
 - `sample/` holds two made-up days for testing: `JOURNAL_DIR=sample node server.mjs`
 
+## Business and Personal journals
+The app has two journals, picked with the Personal / Business switch at the top (remembered on the phone; business pages are blue).
+The hourly scan writes both into the same day file, so nothing goes to the calendar except real appointments:
+```
+"personal": { "summary", "mosa", "entries":[{time,who,channel,what}], "todo":[{id,text,due,who,from}],
+              "recordings":[{time,end,source,who,title,summary,transcript}], "calls":["judgment calls"] },
+"business": { same fields, entries may carry "crm": "what was filed in the CRM" }
+```
+- `source`/`channel`: `bee`, `text`, `email`, `whatsapp`, `call`. Recordings keep the full Bee transcript or message text.
+- To-dos (follow-ups, unlinked items) show under "Still to do" until ticked; ticks live in `done.json`, keyed `date:id`,
+  so give each to-do a stable `id` (for example the Bee conversation id plus a short tag) and keep it the same on every upload.
+- George's own entries carry `"side": "personal" | "business"`. Older days without these fields show their old sections
+  (people and highlights in Personal, CRM filings in Business).
+
 ## Growth tracking (My week page, `#growth`)
 - Day entries may carry `growth`: `{ "weight": 200.4, "walk": true, "family": [{"name","what"}], "faith": [{"kind":"church|bible|prayer","what"}], "learning": ["..."] }`
 - `growth-settings.json` in the data folder (sent with the upload token: `PUT /api/upload/growth-settings.json`):

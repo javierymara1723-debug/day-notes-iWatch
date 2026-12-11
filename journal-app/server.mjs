@@ -83,9 +83,27 @@ function readDay(date) {
   day.notes = notes;
   day.date = date;
   day.people ||= []; day.filed ||= []; day.highlights ||= [];
+  day.personal = side(day.personal); day.business = side(day.business);
+  const done = readJson(DONE_FILE, {});
+  for (const k of SIDES) for (const t of day[k].todo) t.done = done[`${date}:${t.id}`] || null;
   if (!day.markdown && fs.existsSync(m)) day.markdown = fs.readFileSync(m, 'utf8');
   return day;
 }
+
+// Two journals: business and personal. The scan fills day.business / day.personal:
+//   { summary, mosa (personal only), entries:[{time,who,channel,what,crm}], todo:[{id,text,due,who,from}], calls:[...],
+//     recordings:[{time,end,source:'bee'|'text'|'email'|'whatsapp'|'call',who,title,summary,transcript}] }
+// recordings keep the whole Bee conversation (or text thread / email) so nothing is lost.
+// To-dos are things that used to go on the calendar ("Unlinked:" items, follow-ups); George ticks them off here.
+const SIDES = ['personal', 'business'], DONE_FILE = 'done.json';
+const arr = v => Array.isArray(v) ? v : [];
+function todoId(t) { return String(t.id || crypto.createHash('sha1').update(String(t.text || '')).digest('hex').slice(0, 12)).slice(0, 80); }
+function side(v) {
+  const o = v && typeof v === 'object' ? v : {};
+  return { summary: o.summary || '', mosa: o.mosa || '', entries: arr(o.entries), calls: arr(o.calls), recordings: arr(o.recordings),
+    todo: arr(o.todo).filter(t => t && t.text).map(t => ({ ...t, id: todoId(t) })) };
+}
+const noteSide = n => n.side === 'business' ? 'business' : 'personal';
 
 // George's own hand-written entries live in a separate file the hourly scan never touches.
 function notesPath(date) { return path.join(JOURNAL_DIR, `${date}.notes.json`); }
@@ -103,8 +121,17 @@ function listDates() {
   return [...set].sort().reverse();
 }
 
-function dayText(d) {
-  return [...d.notes.map(n => n.text), d.summary, d.markdown, ...d.highlights,
+function sideText(x) {
+  return [x.summary, x.mosa, ...x.calls, ...x.entries.map(e => `${e.who || ''} ${e.what || ''} ${e.crm || ''}`),
+    ...x.todo.map(t => `${t.text} ${t.who || ''} ${t.from || ''}`),
+    ...x.recordings.map(r => `${r.who || ''} ${r.title || ''} ${r.summary || ''} ${r.transcript || ''}`)];
+}
+function dayText(d, only) {
+  if (only) return [...d.notes.filter(n => noteSide(n) === only).map(n => n.text), ...sideText(d[only]),
+    ...(only === 'personal' ? [d.summary, d.markdown, ...d.highlights, ...d.people.map(p => `${p.name} ${p.summary || ''}`)] : []),
+    ...(only === 'business' ? d.filed.filter(f => f.where === 'crm').map(f => `${f.what || ''} ${f.contact || ''}`) : [])]
+    .filter(Boolean).join('\n');
+  return [...d.notes.map(n => n.text), d.summary, d.markdown, ...d.highlights, ...sideText(d.personal), ...sideText(d.business),
     ...d.people.map(p => `${p.name} ${p.channel || ''} ${p.summary || ''}`),
     ...d.filed.map(f => `${f.where || ''} ${f.what || ''} ${f.contact || ''}`)].filter(Boolean).join('\n');
 }
@@ -242,7 +269,13 @@ const server = http.createServer(async (req, res) => {
       const d = readDay(date) || { people: [], filed: [] };
       const sum = d.summary || (d.markdown || '').replace(/^#.*$/gm, '').trim();
       const first = d.notes?.[0]?.text || '';
-      return { date, summary: (sum || first).slice(0, 200), people: d.people.length, filed: d.filed.length, notes: d.notes?.length || 0 };
+      const per = {};
+      for (const k of SIDES) {
+        const x = d[k] || side(), mine = (d.notes || []).filter(n => noteSide(n) === k);
+        per[k] = { summary: (x.summary || mine[0]?.text || '').slice(0, 200), entries: x.entries.length, recordings: x.recordings.length,
+          todo: x.todo.length, open: x.todo.filter(t => !t.done).length, notes: mine.length };
+      }
+      return { date, summary: (sum || first).slice(0, 200), people: d.people.length, filed: d.filed.length, notes: d.notes?.length || 0, ...per };
     });
     return send(res, 200, { days });
   }
@@ -254,7 +287,8 @@ const server = http.createServer(async (req, res) => {
     const notes = readNotes(nm[1]);
     const photos = (Array.isArray(b.photos) ? b.photos : []).filter(x => /^[a-f0-9]{16}$/.test(x)).slice(0, 20);
     if (!text && !photos.length) return send(res, 400, { error: 'Write something or add a photo' });
-    const note = { id: crypto.randomBytes(6).toString('hex'), time: String(b.time || '').slice(0, 20), text, photos, created: new Date().toISOString() };
+    const note = { id: crypto.randomBytes(6).toString('hex'), time: String(b.time || '').slice(0, 20), text, photos,
+      side: b.side === 'business' ? 'business' : 'personal', created: new Date().toISOString() };
     notes.push(note); writeNotes(nm[1], notes);
     return send(res, 200, note);
   }
@@ -290,6 +324,27 @@ const server = http.createServer(async (req, res) => {
   }
   if (dm) { const d = readDay(dm[1]); return d ? send(res, 200, d) : send(res, 404, { error: 'No entry for that day' }); }
 
+  // Open to-dos across recent days, for the top of each journal.
+  if (p === '/api/open') {
+    const k = url.searchParams.get('side') === 'business' ? 'business' : 'personal';
+    const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30));
+    const items = [];
+    for (const date of listDates().slice(0, days)) {
+      const d = readDay(date); if (!d) continue;
+      for (const t of d[k].todo) if (!t.done) items.push({ ...t, date });
+    }
+    items.sort((a, b) => String(a.due || a.date).localeCompare(String(b.due || b.date)));
+    return send(res, 200, { items });
+  }
+  if (p === '/api/done' && req.method === 'POST') {
+    let b = {}; try { b = JSON.parse(await readBody(req)); } catch {}
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date)) || !b.id) return send(res, 400, { error: 'date and id needed' });
+    const done = readJson(DONE_FILE, {}), key = `${b.date}:${String(b.id).slice(0, 80)}`;
+    if (b.done === false) delete done[key]; else done[key] = new Date().toISOString();
+    writeJson(DONE_FILE, done);
+    return send(res, 200, { ok: true });
+  }
+
   if (p === '/api/growth') {
     const end = url.searchParams.get('end') || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) return send(res, 400, { error: 'end date needed' });
@@ -307,11 +362,12 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const only = SIDES.includes(url.searchParams.get('side')) ? url.searchParams.get('side') : null;
     if (q.length < 2) return send(res, 200, { results: [] });
     const results = [];
     for (const date of listDates()) {
       const d = readDay(date); if (!d) continue;
-      const text = dayText(d);
+      const text = dayText(d, only);
       if (text.toLowerCase().includes(q)) results.push({ date, snippet: snippet(text, q) });
     }
     return send(res, 200, { results });

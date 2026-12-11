@@ -5,8 +5,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Journal">
 <meta name="apple-mobile-web-app-status-bar-style" content="default"></head>
 <body>
-<header><h1 id="title">Journal</h1>
-<input id="q" type="search" placeholder="Search every day, e.g. Almaraz" autocomplete="off"></header>
+<header><div class="row"><h1 id="title">Journal</h1></div>
+<div class="seg" id="seg"><button data-side="personal">🏠 Personal</button><button data-side="business">💼 Business</button></div>
+<input id="q" type="search" placeholder="Search this journal" autocomplete="off"></header>
 <main id="main"></main>
 <script>
 const $main = document.getElementById('main'), $q = document.getElementById('q'), $title = document.getElementById('title');
@@ -15,6 +16,20 @@ const nice = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', {weekday
 const CH = {text:'Text', bee:'In person', call:'Call'};
 const WHERE = {crm:'Marva CRM', calendar:'Calendar'};
 let days = [];
+// Two journals. The one picked is remembered on this phone.
+let side = localStorage.getItem('side') === 'business' ? 'business' : 'personal';
+const SIDE = {personal: {name: 'Personal journal', icon: '🏠'}, business: {name: 'Business journal', icon: '💼'}};
+const SRC = {bee: 'Bee recording', text: 'Text', email: 'Email', whatsapp: 'WhatsApp', call: 'Call', imessage: 'Text'};
+function paintSeg() {
+  document.body.dataset.side = side;
+  document.querySelectorAll('#seg button').forEach(b => b.classList.toggle('on', b.dataset.side === side));
+}
+document.querySelectorAll('#seg button').forEach(b => b.onclick = () => {
+  side = b.dataset.side; localStorage.setItem('side', side); paintSeg(); $q.value ? search() : route();
+});
+paintSeg();
+const isLegacy = d => !d.personal?.summary && !d.personal?.entries?.length && !d.business?.summary && !d.business?.entries?.length
+  && !d.personal?.recordings?.length && !d.business?.recordings?.length;
 
 async function api(u) {
   const r = await fetch(u, {credentials:'same-origin'});
@@ -28,17 +43,40 @@ function hl(text, q) {
 }
 
 async function showList() {
-  $title.textContent = 'Journal';
+  $title.textContent = SIDE[side].name;
   days = (await api('/api/days')).days;
-  const write = `<a class="btn primary write" href="#${today()}">＋ Write in today's journal</a>
-    <a class="btn write" href="#growth">My week: health, family, faith</a>`;
-  if (!days.length) { $main.innerHTML = write + '<div class="empty">No days yet. Write your first entry, or wait for the hourly scan.</div>'; return; }
-  $main.innerHTML = write + days.map(d => `<a class="card" href="#${d.date}">
+  const { items } = await api('/api/open?side=' + side);
+  let h = `<a class="btn primary write" href="#${today()}">＋ Write in today's ${side} journal</a>`;
+  if (side === 'personal') h += `<a class="btn write" href="#growth">My week: health, family, faith</a>`;
+  if (items.length) h += `<h2>Still to do (${items.length})</h2><div class="card">${items.map(todoRow).join('')}</div>`;
+  const mine = days.filter(d => { const x = d[side] || {}; return x.summary || x.entries || x.todo || x.notes || x.recordings
+    || (side === 'personal' && (d.people || d.summary)) || (side === 'business' && d.filed); });
+  if (!mine.length) { $main.innerHTML = h + `<div class="empty">Nothing in the ${side} journal yet. The hourly scan will start filling it.</div>`; wireTodos(); return; }
+  h += `<h2>Days</h2>` + mine.map(d => { const x = d[side] || {};
+    const sum = x.summary || (side === 'personal' ? d.summary : '') || '';
+    return `<a class="card" href="#${d.date}">
     <div class="date">${esc(nice(d.date))}</div>
-    <div class="muted">${esc(d.summary) || 'No summary yet'}</div>
-    <div class="chips">${d.people ? `<span class="chip">${d.people} conversation${d.people>1?'s':''}</span>` : ''}
-    ${d.filed ? `<span class="chip">${d.filed} filed</span>` : ''}
-    ${d.notes ? `<span class="chip">${d.notes} of my entries</span>` : ''}</div></a>`).join('');
+    <div class="muted">${esc(sum) || 'No summary yet'}</div>
+    <div class="chips"><span class="chip side-chip">${SIDE[side].icon} ${side === 'business' ? 'Business' : 'Personal'}</span>
+    ${x.recordings ? `<span class="chip">${x.recordings} recording${x.recordings>1?'s':''}</span>` : ''}
+    ${x.entries ? `<span class="chip">${x.entries} item${x.entries>1?'s':''}</span>` : ''}
+    ${x.open ? `<span class="chip">${x.open} to do</span>` : ''}
+    ${x.notes ? `<span class="chip">${x.notes} of my entries</span>` : ''}</div></a>`; }).join('');
+  $main.innerHTML = h; wireTodos();
+}
+
+function todoRow(t) {
+  const due = t.due ? ` · due ${esc(/^\d{4}-\d{2}-\d{2}$/.test(t.due) ? short(t.due) : t.due)}` : '';
+  return `<div class="todo${t.done ? ' done' : ''}"><label><input type="checkbox" data-date="${esc(t.date)}" data-id="${esc(t.id)}" ${t.done ? 'checked' : ''}>
+    <span>${esc(t.text)}</span></label>
+    <div class="muted">${t.who ? esc(t.who) + ' · ' : ''}${t.from ? esc(t.from) + ' · ' : ''}${t.date ? `<a href="#${esc(t.date)}">${esc(short(t.date))}</a>` : ''}${due}</div></div>`;
+}
+function wireTodos() {
+  $main.querySelectorAll('.todo input').forEach(c => c.onchange = async () => {
+    await fetch('/api/done', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({date: c.dataset.date, id: c.dataset.id, done: c.checked})});
+    c.closest('.todo').classList.toggle('done', c.checked);
+  });
 }
 
 async function showDay(date) {
@@ -50,32 +88,52 @@ async function showDay(date) {
   $title.textContent = nice(date);
   const nav = `<div class="nav"><a class="btn" href="#">All days</a><span>
     ${older ? `<a class="btn" href="#${older}">‹ Older</a>` : ''} ${newer ? `<a class="btn" href="#${newer}">Newer ›</a>` : ''}</span></div>`;
-  const d = r.ok ? await r.json() : { date, people: [], filed: [], highlights: [], notes: [] };
-  const q = $q.value.trim();
-  let h = nav;
-  h += `<h2>My entries</h2><div class="card">${d.notes.map(n => `<div class="note" data-id="${n.id}">
+  const d = r.ok ? await r.json() : { date, people: [], filed: [], highlights: [], notes: [], personal: {}, business: {} };
+  const x = d[side] || {}, q = $q.value.trim();
+  const ents = x.entries || [], todo = (x.todo || []).map(t => ({...t, date})), recs = x.recordings || [], calls = x.calls || [];
+  const notes = d.notes.filter(n => (n.side === 'business' ? 'business' : 'personal') === side);
+  let h = nav + `<div class="banner">${SIDE[side].icon} ${SIDE[side].name}</div>`;
+  if (x.summary) h += `<div class="card">${hl(x.summary, q)}</div>`;
+  if (side === 'personal' && x.mosa) h += `<h2>Today with Mosa</h2><div class="card txt">${hl(x.mosa, q)}</div>`;
+  if (todo.length) h += `<h2>To do</h2><div class="card">${todo.map(todoRow).join('')}</div>`;
+  if (ents.length) h += `<h2>${side === 'business' ? 'What happened at work' : 'Who I talked to and what happened'}</h2><div class="card">${ents.map(e => `<div class="person">
+    ${e.who ? `<span class="who">${hl(e.who, q)}</span>` : ''}<span class="tag">${esc(SRC[e.channel] || CH[e.channel] || e.channel || '')}${e.time ? ' · ' + esc(e.time) : ''}</span>
+    <div>${hl(e.what, q)}</div>${e.crm ? `<div class="muted">Filed: ${hl(e.crm, q)}</div>` : ''}</div>`).join('')}</div>`;
+  if (recs.length) h += `<h2>Recordings and messages saved</h2><div class="card">${recs.map(rc => `<details class="rec">
+    <summary><span class="tag" style="margin:0">${esc(SRC[rc.source] || rc.source || 'Recording')}${rc.time ? ' · ' + esc(rc.time) : ''}${rc.end ? '–' + esc(rc.end) : ''}</span>
+    <div><b>${hl(rc.title || rc.who || 'Conversation', q)}</b>${rc.who && rc.title ? ` <span class="muted">(${hl(rc.who, q)})</span>` : ''}</div>
+    ${rc.summary ? `<div class="muted">${hl(rc.summary, q)}</div>` : ''}</summary>
+    ${rc.transcript ? `<div class="txt transcript">${hl(rc.transcript, q)}</div>` : '<p class="muted">No transcript saved.</p>'}</details>`).join('')}</div>`;
+  if (calls.length) h += `<h2>Calls I made for you</h2><div class="card">${calls.map(c => `<p style="margin:6px 0">• ${hl(c, q)}</p>`).join('')}</div>`;
+  // Days from before the split: show the old sections in the matching journal.
+  if (isLegacy(d)) {
+    if (side === 'personal') {
+      if (d.summary) h += `<div class="card">${hl(d.summary, q)}</div>`;
+      if (d.highlights.length) h += `<h2>Moments to remember</h2><div class="card">${d.highlights.map(v => `<p style="margin:6px 0">• ${hl(v, q)}</p>`).join('')}</div>`;
+      if (d.people.length) h += `<h2>Who I talked to</h2><div class="card">${d.people.map(p => `<div class="person">
+        <span class="who">${hl(p.name, q)}</span><span class="tag">${esc(CH[p.channel] || p.channel || '')}${p.time ? ' · ' + esc(p.time) : ''}</span>
+        <div>${hl(p.summary, q)}</div></div>`).join('')}</div>`;
+      if (!d.summary && !d.people.length && d.markdown) h += `<div class="card"><pre>${hl(d.markdown, q)}</pre></div>`;
+    }
+    const filed = d.filed.filter(f => (f.where === 'crm') === (side === 'business'));
+    if (filed.length) h += `<h2>What got filed</h2><div class="card">${filed.map(f => `<div class="person">
+      <span class="tag" style="margin:0">${esc(WHERE[f.where] || f.where || '')}</span>
+      <div>${hl(f.what, q)}${f.contact ? ` <span class="muted">(${hl(f.contact, q)})</span>` : ''}</div>
+      ${f.link && /^https:\/\//.test(f.link) ? `<a href="${esc(f.link)}" class="muted" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('')}</div>`;
+  }
+  h += `<h2>My ${side} entries</h2><div class="card">${notes.map(n => `<div class="note" data-id="${n.id}">
     <div class="row"><span class="muted">${esc(n.time || '')}</span><button class="link" data-del="${n.id}">Delete</button></div>
     ${n.text ? `<div class="txt">${hl(n.text, q)}</div>` : ''}
     ${(n.photos || []).map(ph => `<a href="/api/photo/${date}/${ph}.jpg" target="_blank"><img class="photo" loading="lazy" src="/api/photo/${date}/${ph}.jpg" alt=""></a>`).join('')}
     </div>`).join('')}
-    <form id="compose" ${d.notes.length ? 'style="border-top:1px solid var(--line);padding-top:12px"' : ''}>
-      <textarea id="txt" placeholder="What happened today? What do you want to remember?"></textarea>
+    <form id="compose" ${notes.length ? 'style="border-top:1px solid var(--line);padding-top:12px"' : ''}>
+      <textarea id="txt" placeholder="${side === 'business' ? 'Anything about work to remember?' : 'What happened today? What do you want to remember?'}"></textarea>
       <div id="thumbs" class="thumbs"></div>
       <div class="row" style="margin-top:8px"><label class="btn">📷 Add photos<input id="pics" type="file" accept="image/*" multiple hidden></label>
-      <button class="btn primary" style="width:auto;margin:0" type="submit">Save</button></div>
+      <button class="btn primary" style="width:auto;margin:0" type="submit">Save to ${side}</button></div>
       <p id="msg" class="muted"></p></form></div>`;
-  if (d.summary) h += `<div class="card">${hl(d.summary, q)}</div>`;
-  if (d.highlights.length) h += `<h2>Moments to remember</h2><div class="card">${d.highlights.map(x => `<p style="margin:6px 0">• ${hl(x, q)}</p>`).join('')}</div>`;
-  if (d.people.length) h += `<h2>Who I talked to</h2><div class="card">${d.people.map(p => `<div class="person">
-    <span class="who">${hl(p.name, q)}</span><span class="tag">${esc(CH[p.channel] || p.channel || '')}${p.time ? ' · ' + esc(p.time) : ''}</span>
-    <div>${hl(p.summary, q)}</div></div>`).join('')}</div>`;
-  if (d.filed.length) h += `<h2>What got filed</h2><div class="card">${d.filed.map(f => `<div class="person">
-    <span class="tag" style="margin:0">${esc(WHERE[f.where] || f.where || '')}</span>
-    <div>${hl(f.what, q)}${f.contact ? ` <span class="muted">(${hl(f.contact, q)})</span>` : ''}</div>
-    ${f.link && /^https:\/\//.test(f.link) ? `<a href="${esc(f.link)}" class="muted" target="_blank" rel="noopener">Open</a>` : ''}</div>`).join('')}</div>`;
-  if (!d.summary && !d.people.length && d.markdown) h += `<div class="card"><pre>${hl(d.markdown, q)}</pre></div>`;
   $main.innerHTML = h; scrollTo(0, 0);
-  wireCompose(date);
+  wireCompose(date); wireTodos();
 }
 
 function today() {
@@ -114,7 +172,7 @@ function wireCompose(date) {
       photos.push((await r.json()).id);
     }
     const time = new Date().toLocaleTimeString('en-US', {timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit'});
-    const r = await fetch('/api/note/' + date, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, photos, time})});
+    const r = await fetch('/api/note/' + date, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, photos, time, side})});
     if (!r.ok) { msg.textContent = (await r.json()).error; form.querySelector('[type=submit]').disabled = false; return; }
     days = []; showDay(date);
   };
@@ -233,8 +291,8 @@ let t;
 async function search() {
   const q = $q.value.trim();
   if (q.length < 2) return route();
-  const { results } = await api('/api/search?q=' + encodeURIComponent(q));
-  $title.textContent = `${results.length} day${results.length === 1 ? '' : 's'} mention “${q}”`;
+  const { results } = await api('/api/search?side=' + side + '&q=' + encodeURIComponent(q));
+  $title.textContent = `${SIDE[side].icon} ${results.length} day${results.length === 1 ? '' : 's'} mention “${q}”`;
   $main.innerHTML = results.length ? results.map(r => `<a class="card" href="#${r.date}">
     <div class="date">${esc(nice(r.date))}</div><div class="muted">${hl(r.snippet, q)}</div></a>`).join('')
     : '<div class="empty">Nothing found.</div>';
@@ -244,6 +302,7 @@ $q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(search, 250
 function route() {
   const h = location.hash.slice(1);
   const gm = h.match(/^growth(?:\/(\d{4}-\d{2}-\d{2}))?$/);
+  document.getElementById('seg').hidden = !!gm;
   if (gm) showGrowth(gm[1]);
   else if (/^\d{4}-\d{2}-\d{2}$/.test(h)) showDay(h); else showList();
 }
