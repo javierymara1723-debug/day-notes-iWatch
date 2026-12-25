@@ -247,14 +247,68 @@ async function cropFace(id, file) {
 }
 
 // ---------- places ----------
+// Two windows: the list on the left and a street map on the right. On a phone the map sits above the list.
+const spots = { sort: 'visits', down: true, on: '', list: [], pins: [], map: null };
+const COLS = [['name', 'Place'], ['visits', 'Visits'], ['minutes', 'Time there'], ['last', 'Last visit']];
+const lastVisit = d => d === today() ? 'Today' : d === shift(today(), -1) ? 'Yesterday' : d > shift(today(), -7) ? wk(d) : short(d), narrow = () => innerWidth < 760;
 async function showPlaces(n) {
-  n = Number(n) || 30; const r = await get(`/api/places?end=${today()}&days=${n}`), out = r.places.filter(p => !p.home), top = Math.max(1, ...out.map(p => p.minutes));
-  head({ title: 'Places', sub: `${many(out.length, 'place')} in the last ${n} days`, extra: `<button class="zest" data-act="checkin">${icon('pin')} I’m here</button>` });
-  const ask = r.meals.filter(m => !m.meal.confirmed);
-  $main.innerHTML = `<div class="scroll">${[[7, 'Week'], [30, 'Month'], [90, '3 months']].map(([x, l]) => `<a class="btn chip" href="#places/${x}" ${x === n ? 'aria-current="page" style="background:var(--ink);color:var(--bg)"' : ''}>${l}</a>`).join('')}</div>
-    ${ask.length ? `<section class="panel"><h2>Did you eat here?</h2>${ask.slice(0, 3).map(m => postHtml(m)).join('')}</section>` : ''}
-    <h2>Where your time goes</h2>${out.length ? out.map(p => `<a class="item" href="#place/${p.key}"><span class="pin">${icon('pin')}</span><span class="g"><span class="row"><b>${esc(p.name)}</b><span class="dim small" style="flex:none">${p.minutes ? dur(p.minutes) : many(p.visits, 'visit')}</span></span>
-      ${p.minutes ? `<span class="bar" style="display:block"><i style="width:${Math.max(2, 100 * p.minutes / top)}%"></i></span>` : ''}</span>${p.people.length ? `<span class="stack">${p.people.slice(0, 3).map(x => face(x)).join('')}</span>` : ''}</a>`).join('') : '<div class="empty">No places yet. Tap “I’m here” to save the first one.</div>'}`;
+  n = Number(n) || 30; const r = await get(`/api/places?end=${today()}&days=${n}`), ask = r.meals.filter(m => !m.meal.confirmed);
+  if (location.hash.slice(1).split('/')[0] !== 'places') return;
+  dropMap(); spots.list = r.places.filter(p => !p.home); if (!spots.list.some(p => p.key === spots.on)) spots.on = '';
+  head({ extra: `<div class="row"><h1>Places</h1><button class="zest" data-act="checkin">${icon('pin')} I’m here</button></div><p class="sub">${many(spots.list.length, 'place')} in the last ${n} days</p>` });
+  $main.innerHTML = `<div class="two"><section class="list" aria-label="Places you went"><div class="scroll">${[[7, 'Week'], [30, 'Month'], [90, '3 months']].map(([x, l]) => `<a class="btn chip" href="#places/${x}" ${x === n ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</div>
+    ${spots.list.length ? `<table><thead><tr>${COLS.map(([k, l]) => `<th scope="col" class="${k}" data-col="${k}"><button data-act="sortplaces" data-v="${k}">${l}</button></th>`).join('')}</tr></thead><tbody id="rows"></tbody></table>` : '<div class="empty">No places yet. Tap “I’m here” to save the first one.</div>'}
+    ${ask.length ? `<section class="panel"><h2>Did you eat here?</h2>${ask.slice(0, 3).map(m => postHtml(m)).join('')}</section>` : ''}</section>
+    <section class="map" aria-label="Map of your places"><div id="map"></div><p id="nomap" hidden></p><button class="all" data-act="allplaces" hidden>Show all</button><div class="zoom"><button data-act="zoom" data-v="1" aria-label="Zoom in">+</button><button data-act="zoom" data-v="-1" aria-label="Zoom out">−</button></div><div id="spot"></div></section></div>`;
+  fitTop(); if (spots.list.length) rowsHtml(); markSpot(); drawMap();
+}
+const fitTop = () => document.documentElement.style.setProperty('--top', $top.offsetHeight + 'px'); addEventListener('resize', fitTop);
+function rowsHtml() {
+  const { sort: k, down } = spots, way = down ? -1 : 1;
+  spots.list.sort((a, b) => (k === 'name' ? a.name.localeCompare(b.name) : k === 'last' ? a.last.localeCompare(b.last) : a[k] - b[k]) * way || b.visits - a.visits || b.minutes - a.minutes);
+  $('rows').innerHTML = spots.list.map((p, i) => `<tr data-act="spot" data-k="${p.key}"><td><button class="nm"><span class="num ${p.lat == null ? 'off' : ''}">${i + 1}</span><span><b>${esc(p.name)}</b>${p.address && p.address !== p.name ? `<span class="dim small">${esc(p.address)}</span>` : ''}</span></button></td><td class="visits">${p.visits}</td><td class="minutes">${p.minutes ? dur(p.minutes) : ''}</td><td class="last">${lastVisit(p.last)}</td></tr>`).join('');
+  $main.querySelectorAll('th').forEach(t => t.dataset.col === k ? t.setAttribute('aria-sort', down ? 'descending' : 'ascending') : t.removeAttribute('aria-sort'));
+}
+function markSpot() { // shows which place is chosen in the list, on its pin and on the card
+  const p = spots.list.find(x => x.key === spots.on);
+  $main.querySelectorAll('tr[data-k]').forEach(t => { const on = t.dataset.k === spots.on; t.classList.toggle('on', on); t.querySelector('button').setAttribute('aria-pressed', on); });
+  for (const x of spots.pins) { const el = x.getElement(), on = el.dataset.k === spots.on; el.classList.toggle('on', on); el.style.zIndex = on ? 2 : ''; el.querySelector('span').textContent = spots.list.findIndex(y => y.key === el.dataset.k) + 1; }
+  $main.querySelector('.all').hidden = !p || !spots.map;
+  $('spot').innerHTML = p ? `<div class="card"><button class="cx" data-act="allplaces" aria-label="Close">${icon('x')}</button><h2>${esc(p.name)}</h2>${p.address && p.address !== p.name ? `<div class="dim small">${esc(p.address)}</div>` : ''}
+    <div class="facts"><span><b>${p.visits}</b><span class="dim small">${p.visits === 1 ? 'visit' : 'visits'}</span></span>${p.minutes ? `<span><b>${dur(p.minutes)}</b><span class="dim small">time there</span></span>` : ''}<span><b>${lastVisit(p.last)}</b><span class="dim small">last visit</span></span></div>
+    ${p.people.length ? `<div class="with"><span class="stack">${p.people.slice(0, 4).map(x => face(x)).join('')}</span><span class="small">With ${esc(p.people.map(x => x.name).join(', '))}</span></div>` : ''}${p.lat == null ? '<p class="dim small">No spot on the map was saved for this one.</p>' : ''}
+    <div class="wrap"><a class="btn primary" href="#place/${p.key}">See every visit</a>${p.lat == null ? '' : `<a class="btn" href="https://maps.apple.com/?daddr=${Number(p.lat)},${Number(p.lon)}" target="_blank" rel="noopener">Directions</a>`}</div></div>` : '';
+}
+function aim(quick) { // move the map to the chosen place, or fit every pin
+  const m = spots.map; if (!m) return; const p = spots.list.find(x => x.key === spots.on && x.lat != null), card = ($('spot').firstElementChild?.offsetHeight || -14) + 14, o = { duration: quick || matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 500 };
+  if (p) return m.easeTo({ center: [p.lon, p.lat], zoom: Math.max(m.getZoom(), 13), offset: [0, 26 - card / 2], ...o });
+  const at = spots.list.filter(x => x.lat != null); if (!at.length) return;
+  const lon = at.map(x => Number(x.lon)), lat = at.map(x => Number(x.lat));
+  m.fitBounds([[Math.min(...lon), Math.min(...lat)], [Math.max(...lon), Math.max(...lat)]], { padding: { top: 76, bottom: 56, left: 40, right: 90 }, maxZoom: 14, ...o });
+}
+function dropMap() { spots.map?.remove(); spots.map = null; spots.pins = []; }
+let mapCode; const loadMapCode = () => mapCode ||= new Promise((yes, no) => {
+  const css = document.createElement('link'), js = document.createElement('script'); css.rel = 'stylesheet'; css.href = '/vendor/maplibre-gl.css'; js.src = '/vendor/maplibre-gl.js';
+  js.onload = yes; js.onerror = () => { mapCode = null; no(new Error('no map code')); }; document.head.append(css, js);
+});
+const MAP_HOST = 'https://tiles.openfreemap.org/'; // never contacted from here: every request is sent to this journal's own server instead
+async function drawMap() {
+  const box = $('map'), at = spots.list.filter(p => p.lat != null), sorry = t => { $('nomap').textContent = t; $('nomap').hidden = false; };
+  if (!at.length) { $main.querySelector('.zoom').hidden = true; return sorry('Your pins will show here once a place has a spot on the map.'); }
+  try {
+    await loadMapCode(); if (!box.isConnected) return;
+    const theme = document.documentElement.dataset.theme, dark = theme ? theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches;
+    const m = spots.map = new maplibregl.Map({ container: box, style: MAP_HOST + 'styles/' + (dark ? 'dark' : 'liberty'), center: [at[0].lon, at[0].lat], zoom: 11, maxZoom: 18, maxPitch: 0, dragRotate: false, pitchWithRotate: false, attributionControl: { compact: true },
+      transformRequest: url => ({ url: url.startsWith(MAP_HOST) ? `${location.origin}/api/map/${url.slice(MAP_HOST.length)}` : url, credentials: 'same-origin' }) });
+    m.touchZoomRotate.disableRotation(); m.keyboard.disableRotation();
+    m.on('error', e => { if (!m.isStyleLoaded() && !m.getStyle()?.layers?.length) { setTimeout(() => { if (spots.map === m) { dropMap(); markSpot(); } }); $main.querySelector('.zoom').hidden = true; sorry('The street map did not load. Your list still works.'); } console.warn('Map:', e.error?.message); });
+    spots.pins = at.map(p => {
+      const el = document.createElement('button'); el.className = 'mk'; el.dataset.act = 'spot'; el.dataset.k = p.key; el.setAttribute('aria-label', `${p.name}, ${many(p.visits, 'visit')}`);
+      el.innerHTML = '<svg viewBox="0 0 38 48" aria-hidden="true"><path d="M19 47C30 34 36 27 36 18A17 17 0 0 0 2 18C2 27 8 34 19 47z"/></svg><span></span>';
+      return new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).addTo(m);
+    });
+    markSpot(); aim(true);
+  } catch (e) { if (box.isConnected) { $main.querySelector('.zoom').hidden = true; sorry('The street map did not load. Your list still works.'); } console.warn('Map:', e.message); }
 }
 async function showPlace(key) {
   const [p, r] = await Promise.all([get('/api/place/' + key), get(`/api/posts?side=all&place=${key}&limit=60`)]), who = new Map(p.visits.flatMap(v => v.people).map(x => [x.id || x.name, x])), total = p.visits.reduce((a, v) => a + (v.minutes || 0), 0);
@@ -365,6 +419,8 @@ const ACT = {
   heard: (b, e) => { e.preventDefault(); heard(b.dataset.name); }, newperson: () => personForm(), editperson: b => personForm(person(b.dataset.id)),
   delperson: async b => { if (!sure(b)) return; await call('DELETE', '/api/person/' + b.dataset.id); closeSheet(); toast('Removed. Their conversations are still here.'); location.hash = 'people'; },
   photo: b => choose(false, ([f]) => cropFace(b.dataset.id, f)),
+  spot: b => { spots.on = b.dataset.k; markSpot(); aim(); if (narrow()) $main.querySelector('.map').scrollIntoView({ block: 'start' }); }, allplaces: () => { spots.on = ''; markSpot(); aim(); },
+  sortplaces: b => { const k = b.dataset.v; spots.down = spots.sort === k ? !spots.down : k !== 'name'; spots.sort = k; rowsHtml(); markSpot(); }, zoom: b => spots.map?.[b.dataset.v === '1' ? 'zoomIn' : 'zoomOut'](),
   nameplace: b => { const { lat, lon, name } = b.dataset; sheet('Name this place', `<form data-form="nameplace" data-lat="${lat}" data-lon="${lon}"><input id="plname" maxlength="80" aria-label="Name" value="${esc(name)}" placeholder="Office, Mom’s house"><button class="primary" style="width:100%;margin-top:12px">Save</button></form>`); },
 };
 const FORM = {
@@ -386,7 +442,7 @@ let last = null;
 async function route(stay) {
   const h = location.hash.slice(1), [a, b] = h.split('/');
   if (h !== last) { window.cameFrom = last !== null; pcat = ''; } last = h;
-  document.documentElement.dataset.side = side;
+  document.documentElement.dataset.side = side; document.body.dataset.page = a || 'feed'; if (a !== 'places') dropMap();
   bar(({ people: 'people', person: 'people', places: 'places', place: 'places', growth: 'week' })[a] || 'feed');
   if (a === 'biz') { setSide('business'); return location.replace(b ? '#day/' + b : '#'); } // links saved from the old journal
   if (/^\d{4}-\d{2}-\d{2}$/.test(h)) return location.replace('#day/' + h);

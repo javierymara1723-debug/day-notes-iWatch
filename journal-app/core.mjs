@@ -456,7 +456,7 @@ export function handle(store, method, path, q, body = {}) {
     const end = q.get('end') || '', n = Math.min(365, Math.max(1, Number(q.get('days')) || 30)); if (!DATE.test(end)) return bad('end date needed');
     const meals = [];
     for (let i = 0; i < n; i++) for (const p of postsOf(c, addDays(end, -i))) if (p.kind === 'meal') meals.push(publicPost(p));
-    return [200, { end, days: n, places: topPlaces(c, end, n).slice(0, 40), meals }];
+    return [200, { end, days: n, places: topPlaces(c, end, n).slice(0, 200), meals }];
   }
   if (GET && (m = /^\/api\/place\/([a-z0-9-]+)$/.exec(path))) {
     let place = null; const visits = [];

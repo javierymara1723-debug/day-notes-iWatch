@@ -10,8 +10,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { handle, setPersonPhoto, FILES } from './core.mjs';
+import { mapFiles } from './map.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const JOURNAL_DIR = process.env.JOURNAL_DIR || path.join(os.homedir(), 'MarvaTextScan', 'journal');
@@ -90,6 +92,8 @@ const store = {
   write: (name, value) => writeFile(name, JSON.stringify(value, null, 2)),
 };
 
+const mapFile = mapFiles(path.join(JOURNAL_DIR, 'map-cache'));
+
 // ---- http ----
 function send(res, code, body, type = 'application/json; charset=utf-8', extra = {}) {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
@@ -101,10 +105,18 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
 const OPEN_FILES = new Set(['/login.html', '/manifest.webmanifest', '/icon.svg', '/icon-180.png', '/icon-512.png', '/style.css', '/figtree.woff2']);
 
-function serveFile(res, rel) {
+const zipped = new Map(); // the map code is large and never changes, so it is sent compressed and kept by the browser
+function serveVendor(req, res, rel) {
+  const p = path.join(PUBLIC, rel); if (!fs.existsSync(p)) return send(res, 404, { error: 'not found' });
+  const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || ''); if (gz && !zipped.has(rel)) zipped.set(rel, zlib.gzipSync(fs.readFileSync(p)));
+  send(res, 200, gz ? zipped.get(rel) : fs.readFileSync(p), TYPES[path.extname(p)] || 'text/plain; charset=utf-8',
+    { 'Cache-Control': 'private, max-age=2592000', Vary: 'Accept-Encoding', ...(gz ? { 'Content-Encoding': 'gzip' } : {}) });
+}
+
+function serveFile(res, rel, extra) {
   const p = path.join(PUBLIC, path.normalize(rel).replace(/^([/\\])+/, ''));
   if (!p.startsWith(PUBLIC) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return send(res, 404, { error: 'not found' });
-  send(res, 200, fs.readFileSync(p), TYPES[path.extname(p)] || 'application/octet-stream');
+  send(res, 200, fs.readFileSync(p), TYPES[path.extname(p)] || 'application/octet-stream', extra);
 }
 
 function readBody(req, max = 1e4) {
@@ -198,6 +210,12 @@ const server = http.createServer(async (req, res) => {
   }
   if (fm && fm[2] && req.method === 'GET') return sendJpeg(res, path.join(JOURNAL_DIR, 'faces', fm[2] + '.jpg'));
 
+  if (p.startsWith('/api/map/') && req.method === 'GET') {
+    let f; try { f = await mapFile(decodeURIComponent(p.slice(9))); } catch (e) { console.error('Map:', e.message); return send(res, 502, { error: 'The map could not be reached' }); }
+    if (!f) return send(res, 404, { error: 'not found' });
+    return f.data.length ? send(res, 200, f.data, f.type, { 'Cache-Control': `private, max-age=${f.seconds}` }) : send(res, 204, '');
+  }
+
   if (p.startsWith('/api/')) {
     let body = {};
     if (req.method !== 'GET') { try { body = JSON.parse(await readBody(req, 1e5)); } catch {} }
@@ -210,7 +228,9 @@ const server = http.createServer(async (req, res) => {
     return send(res, ...out);
   }
 
-  if (p === '/' || p === '/index.html') return serveFile(res, '/index.html');
+  // The page may only talk to this server, so no part of the map can go around it.
+  if (p === '/' || p === '/index.html') return serveFile(res, '/index.html', { 'Content-Security-Policy': "connect-src 'self' blob: data:" });
+  if (/^\/vendor\/[\w.-]+$/.test(p)) return serveVendor(req, res, p);
   return serveFile(res, p);
 });
 
