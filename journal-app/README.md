@@ -27,8 +27,13 @@ plus his own written entries and photos. Posts are filed by person, category and
 
 The hourly Mac mini job in `mac/` sends `YYYY-MM-DD.places.json` (stops from the Bee's location, and meal guesses with
 nearby restaurants and who was heard there). Day pages show "Meals out" (tap the right restaurant, type another, or
-"Not a meal") and "Where I went" (tap "Name this place"). "Where I spend my time" ranks places over a week, month or
-3 months.
+"Not a meal") and "Where I went" (tap "Name this place"). The Places page lists each stop with visits, time
+and last visit beside a street map with a numbered pin per row; on a phone the map sits above the list.
+
+The map is drawn by MapLibre (`public/vendor/`) from OpenFreeMap files (OpenStreetMap data, no account or key). The browser
+only asks this server (`/api/map/...`, see `map.mjs`), which fetches each file once and keeps it in `map-cache/` in the data
+folder, so OpenFreeMap sees which areas were viewed but not who viewed them or the journal's address. A
+Content-Security-Policy on the page blocks any direct request.
 
 ## Posts, people and categories
 
