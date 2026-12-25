@@ -43,6 +43,12 @@ const short = d => fmt(d, { month: 'short', day: 'numeric' }), wk = d => fmt(d, 
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
 const dur = m => m >= 60 ? `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}` : `${Math.max(1, Math.round(m))} min`;
 const ago = d => { if (!d) return 'Not yet'; const n = Math.round((new Date(today()) - new Date(d)) / 864e5); return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 14 ? `${n} days ago` : short(d); };
+// "4615 Main St, Edinburg, TX, Hidalgo County, 78539, United States, Corner Mall" reads as Corner Mall, 4615 Main St, Edinburg, TX.
+function spot(p) {
+  const long = p.address || p.name || 'Unknown place', [where, inside = ''] = long.split(/, United States(?:, |$)/), a = where.split(', ').filter(x => !/ County$|^\d{5}(-\d{4})?$/.test(x)), street = a.join(', ');
+  if (p.name && p.name !== p.address && p.named !== false) return { name: p.name, sub: p.address ? street : '' };
+  return inside ? { name: inside, sub: street } : { name: a[0], sub: a.slice(1).join(', ') };
+}
 const many = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`;
 
 // ---------- pieces ----------
@@ -125,7 +131,7 @@ async function showDay(date) {
   const stops = side === 'personal' ? (d.visits || []) : [];
   $main.innerHTML = `<div class="row"><a class="btn ${d.older ? '' : 'dim'}" ${d.older ? `href="#day/${d.older}"` : 'aria-disabled="true"'}>Day before</a><button class="link" data-act="flip">${side === 'personal' ? 'Business' : 'Personal'} side</button><a class="btn ${d.newer ? '' : 'dim'}" ${d.newer ? `href="#day/${d.newer}"` : 'aria-disabled="true"'}>Next day</a></div>
     ${s.summary ? `<p class="txt" style="margin-top:16px">${esc(s.summary)}</p>` : ''}${d.markdown ? `<p class="txt">${esc(d.markdown)}</p>` : ''}
-    ${stops.length ? `<h2>Where you went</h2>${stops.map(v => `<a class="item" href="#place/${v.key}"><span class="pin">${icon('pin')}</span><span class="g"><b>${esc(v.name || v.address || 'Unknown place')}</b><br><span class="dim small">${clock(v.start)}${v.minutes ? `, ${dur(v.minutes)}` : ''}${v.people.length ? ` with ${esc(v.people.map(p => p.name).join(', '))}` : ''}</span></span></a>`).join('')}` : ''}
+    ${stops.length ? `<h2>Where you went</h2>${stops.map(v => `<a class="item" href="#place/${v.key}"><span class="pin">${icon('pin')}</span><span class="g"><b>${esc(spot(v).name)}</b><br><span class="dim small">${clock(v.start)}${v.minutes ? `, ${dur(v.minutes)}` : ''}${v.people.length ? ` with ${esc(v.people.map(p => p.name).join(', '))}` : ''}</span></span></a>`).join('')}` : ''}
     <h2>What happened</h2>${r.posts.length ? postList(r.posts, '', { noDays: true }) : '<p class="dim">Nothing on this side for this day.</p>'}
     ${s.calls?.length ? `<h2>Decisions the scan made for you</h2><ul>${s.calls.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
 }
@@ -265,8 +271,8 @@ async function showPlaces(n) {
 const fitTop = () => document.documentElement.style.setProperty('--top', $top.offsetHeight + 'px'); addEventListener('resize', fitTop);
 function rowsHtml() {
   const { sort: k, down } = spots, way = down ? -1 : 1;
-  spots.list.sort((a, b) => (k === 'name' ? a.name.localeCompare(b.name) : k === 'last' ? a.last.localeCompare(b.last) : a[k] - b[k]) * way || b.visits - a.visits || b.minutes - a.minutes);
-  $('rows').innerHTML = spots.list.map((p, i) => `<tr data-act="spot" data-k="${p.key}"><td><button class="nm"><span class="num ${p.lat == null ? 'off' : ''}">${i + 1}</span><span><b>${esc(p.name)}</b>${p.address && p.address !== p.name ? `<span class="dim small">${esc(p.address)}</span>` : ''}</span></button></td><td class="visits">${p.visits}</td><td class="minutes">${p.minutes ? dur(p.minutes) : ''}</td><td class="last">${lastVisit(p.last)}</td></tr>`).join('');
+  spots.list.sort((a, b) => (k === 'name' ? spot(a).name.localeCompare(spot(b).name, 'en', { numeric: true }) : k === 'last' ? a.last.localeCompare(b.last) : a[k] - b[k]) * way || b.visits - a.visits || b.minutes - a.minutes);
+  $('rows').innerHTML = spots.list.map((p, i) => `<tr data-act="spot" data-k="${p.key}"><td><button class="nm"><span class="num ${p.lat == null ? 'off' : ''}">${i + 1}</span><span><b>${esc(spot(p).name)}</b><span class="dim small">${esc(spot(p).sub)}</span></span></button></td><td class="visits">${p.visits}</td><td class="minutes">${p.minutes ? dur(p.minutes) : ''}</td><td class="last">${lastVisit(p.last)}</td></tr>`).join('');
   $main.querySelectorAll('th').forEach(t => t.dataset.col === k ? t.setAttribute('aria-sort', down ? 'descending' : 'ascending') : t.removeAttribute('aria-sort'));
 }
 function markSpot() { // shows which place is chosen in the list, on its pin and on the card
@@ -274,7 +280,7 @@ function markSpot() { // shows which place is chosen in the list, on its pin and
   $main.querySelectorAll('tr[data-k]').forEach(t => { const on = t.dataset.k === spots.on; t.classList.toggle('on', on); t.querySelector('button').setAttribute('aria-pressed', on); });
   for (const x of spots.pins) { const el = x.getElement(), on = el.dataset.k === spots.on; el.classList.toggle('on', on); el.style.zIndex = on ? 2 : ''; el.querySelector('span').textContent = spots.list.findIndex(y => y.key === el.dataset.k) + 1; }
   $main.querySelector('.all').hidden = !p || !spots.map;
-  $('spot').innerHTML = p ? `<div class="card"><button class="cx" data-act="allplaces" aria-label="Close">${icon('x')}</button><h2>${esc(p.name)}</h2>${p.address && p.address !== p.name ? `<div class="dim small">${esc(p.address)}</div>` : ''}
+  $('spot').innerHTML = p ? `<div class="card"><button class="cx" data-act="allplaces" aria-label="Close">${icon('x')}</button><h2>${esc(spot(p).name)}</h2><div class="dim small">${esc(spot(p).sub)}</div>
     <div class="facts"><span><b>${p.visits}</b><span class="dim small">${p.visits === 1 ? 'visit' : 'visits'}</span></span>${p.minutes ? `<span><b>${dur(p.minutes)}</b><span class="dim small">time there</span></span>` : ''}<span><b>${lastVisit(p.last)}</b><span class="dim small">last visit</span></span></div>
     ${p.people.length ? `<div class="with"><span class="stack">${p.people.slice(0, 4).map(x => face(x)).join('')}</span><span class="small">With ${esc(p.people.map(x => x.name).join(', '))}</span></div>` : ''}${p.lat == null ? '<p class="dim small">No spot on the map was saved for this one.</p>' : ''}
     <div class="wrap"><a class="btn primary" href="#place/${p.key}">See every visit</a>${p.lat == null ? '' : `<a class="btn" href="https://maps.apple.com/?daddr=${Number(p.lat)},${Number(p.lon)}" target="_blank" rel="noopener">Directions</a>`}</div></div>` : '';
@@ -303,7 +309,7 @@ async function drawMap() {
     m.touchZoomRotate.disableRotation(); m.keyboard.disableRotation();
     m.on('error', e => { if (!m.isStyleLoaded() && !m.getStyle()?.layers?.length) { setTimeout(() => { if (spots.map === m) { dropMap(); markSpot(); } }); $main.querySelector('.zoom').hidden = true; sorry('The street map did not load. Your list still works.'); } console.warn('Map:', e.error?.message); });
     spots.pins = at.map(p => {
-      const el = document.createElement('button'); el.className = 'mk'; el.dataset.act = 'spot'; el.dataset.k = p.key; el.setAttribute('aria-label', `${p.name}, ${many(p.visits, 'visit')}`);
+      const el = document.createElement('button'); el.className = 'mk'; el.dataset.act = 'spot'; el.dataset.k = p.key; el.setAttribute('aria-label', `${spot(p).name}, ${many(p.visits, 'visit')}`);
       el.innerHTML = '<svg viewBox="0 0 38 48" aria-hidden="true"><path d="M19 47C30 34 36 27 36 18A17 17 0 0 0 2 18C2 27 8 34 19 47z"/></svg><span></span>';
       return new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).addTo(m);
     });
@@ -312,7 +318,7 @@ async function drawMap() {
 }
 async function showPlace(key) {
   const [p, r] = await Promise.all([get('/api/place/' + key), get(`/api/posts?side=all&place=${key}&limit=60`)]), who = new Map(p.visits.flatMap(v => v.people).map(x => [x.id || x.name, x])), total = p.visits.reduce((a, v) => a + (v.minutes || 0), 0);
-  head({ title: p.name, sub: [p.address !== p.name ? p.address : '', `${many(p.visits.length, 'visit')}${total ? `, ${dur(total)} in all` : ''}`].filter(Boolean).join('. '), back: '#places' });
+  head({ title: spot(p).name, sub: [spot(p).sub, `${many(p.visits.length, 'visit')}${total ? `, ${dur(total)} in all` : ''}`].filter(Boolean).join('. '), back: '#places' });
   $main.innerHTML = `<div class="wrap">${p.lat != null ? `<a class="btn" href="https://maps.apple.com/?ll=${Number(p.lat)},${Number(p.lon)}&q=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">Open in Maps</a><button data-act="nameplace" data-lat="${Number(p.lat)}" data-lon="${Number(p.lon)}" data-name="${p.named ? esc(p.name) : ''}">${p.named ? 'Rename' : 'Name this place'}</button>` : ''}</div>
     ${who.size ? `<h2>Who you go with</h2><div class="grid">${[...who.values()].map(x => `<a href="${x.id ? '#person/' + x.id : '#people'}">${face(x)}${esc(x.name)}</a>`).join('')}</div>` : ''}
     ${r.posts.length ? `<h2>What happened here</h2>${postList(r.posts, '')}` : ''}
