@@ -60,6 +60,12 @@ test('a different person with the same first name is not mixed in', () => {
   assert.deepEqual(all(j, '&day=2026-12-11').map(p => p.people.map(x => x.name)), [['Elena', 'Sofia'], ['Smith and Sons'], ['Elena Garza']]);
   assert.equal(j.get('/api/people').fresh.find(f => f.name === 'Elena Garza').maybe, 'f-elena');
 });
+test("the owner's own name, short numbers and scan labels are not people", () => {
+  const e = who => ({ time: '1:00 PM', who, channel: 'text', what: 'hi' });
+  const j = journal({ '2026-12-11.json': { business: { entries: ['George', '99467', 'HIGH', '\u202a', '\u202a956 555 0100\u202c', 'George Junior'].map(e) } } });
+  j.post('/api/person', { name: 'George Junior', group: 'family' });
+  assert.deepEqual(all(j, '&day=2026-12-11').flatMap(p => p.people.map(x => x.name)).sort(), ['956 555 0100', 'George Junior']);
+});
 test('places: check-ins, naming, meals and who was there', () => {
   const j = journal(), { key } = j.post('/api/checkin', { name: 'Zoo', people: ['f-lucas'], start: NOW });
   assert.equal(j.get('/api/place/' + key).visits[0].people[0].name, 'Lucas'); assert.ok(named(j, 'At Zoo'));
