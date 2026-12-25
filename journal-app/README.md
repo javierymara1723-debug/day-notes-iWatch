@@ -1,7 +1,7 @@
 # Daily Journal
 
 George's private daily journal: one page per day, built from the hourly texts/Bee scan on the Mac mini,
-plus his own written entries and photos. Search across every day. Passcode required for everything.
+plus his own written entries and photos. Posts are filed by person, category and place. Search across every day. Passcode required for everything.
 
 - Runs with plain Node 18+ (no packages): `node server.mjs`
 - Data folder: `JOURNAL_DIR` (default `~/MarvaTextScan/journal`)
@@ -11,6 +11,8 @@ plus his own written entries and photos. Search across every day. Passcode requi
 - Cloud settings (environment variables): `PASSCODE_SALT`, `PASSCODE_HASH`, `SESSION_SECRET`, `UPLOAD_TOKEN`, `JOURNAL_DIR`
 - Local: `node server.mjs --set-passcode 123456` writes a hashed passcode to config.json.
 - The Mac mini sends each day: `curl -X PUT -H "Authorization: Bearer $UPLOAD_TOKEN" --data-binary @2026-12-04.json https://<host>/api/upload/2026-12-04.json`
+- `core.mjs` holds what the journal does, `server.mjs` the sign-in, files and photos, `public/app.js` the screens.
+- Tests: `npm test`. Clickable preview with made-up people: `node sample/build-preview.mjs preview.html`
 - `sample/` holds two made-up days for testing: `JOURNAL_DIR=sample node server.mjs`
 
 ## Growth tracking (My week page, `#growth`)
@@ -21,9 +23,27 @@ plus his own written entries and photos. Search across every day. Passcode requi
 - Weigh-ins typed on the page go to `weights.json` and win over the scan for that day.
 - The weekly review answers are saved as an own entry starting with "Weekly review".
 
-## Business log (`#biz`)
-- Day entries may carry `personal` and `business` parts (built on the Mac mini by journal_sections.py):
-  `{ summary, mosa, entries:[{time,who,channel,what,id}], todo:[{id,text,due,who,from}], recordings:[{time,source,who,title,summary,transcript,location}], calls:[...] }`.
-- The Personal journal tab shows `personal` (and hides the mixed top-level people/filed lists when it exists).
-  The Business log tab (`GET /api/days?side=business`, `GET /api/search?side=business`) shows only `business`.
-- These notes used to be Google Calendar events; since 2026-12-10 they come here instead.
+## Places and meals
+
+The hourly Mac mini job in `mac/` sends `YYYY-MM-DD.places.json` (stops from the Bee's location, and meal guesses with
+nearby restaurants and who was heard there). Day pages show "Meals out" (tap the right restaurant, type another, or
+"Not a meal") and "Where I went" (tap "Name this place"). "Where I spend my time" ranks places over a week, month or
+3 months.
+
+## Posts, people and categories
+
+Every recording, text, email, note, meal and check-in is shown as a post with people, a category and a side (personal or
+business). The day files the scan sends:
+
+- `personal` and `business`: `{ summary, mosa, entries:[{time,who,channel,what,id}], todo:[{id,text,due,who,from}],
+  recordings:[{id,time,source,who,title,summary,transcript,location}], calls:[...] }`
+- Optional, and better than the built-in guesses: `category` (a category name) and `people` (a list of names) on entries and
+  recordings, and `segments` on a recording that holds more than one conversation:
+  `[{time,title,summary,people,category,side,transcript}]`. Each segment becomes its own post and may go to either side.
+
+Without them the journal decides: ten quiet minutes in a transcript start a new conversation, speaker labels say who it was
+with, and words in English or Spanish pick the category. What George changes always wins and is kept apart from the uploads:
+`people.json`, `post-edits.json`, `splits.json`, `categories.json`, `checkins.json`, `done.json`, and `faces/` for pictures.
+
+`people-seed.json` (upload token: `PUT /api/upload/people-seed.json`) is a starting list:
+`[{ "name", "aka": [], "relation", "group": "family|friends|church|customers|team|other", "birthday": "YYYY-MM-DD" }]`.
