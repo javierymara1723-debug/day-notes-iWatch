@@ -82,9 +82,11 @@ export function classify(text, side, cats = CATS) {
 }
 
 // ---------- people ----------
-const NOBODY = new Set(['', 'me', 'myself', 'i', 'george', 'unknown', 'unclear', 'someone', 'somebody', 'speaker', 'user', 'n/a', 'none', 'self', 'other', 'others', 'everyone', 'group', 'family', 'kids', 'the kids', 'unknown speaker', 'unknown person']);
-const isNobody = n => NOBODY.has(fold(n)) || /^(unknown|speaker|unidentified)\b/.test(fold(n));
-const tidy = n => clean(String(n ?? '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' '), 80);
+const NOBODY = new Set(['', 'me', 'myself', 'i', 'george', 'unknown', 'unclear', 'someone', 'somebody', 'speaker', 'user', 'n/a', 'none', 'self', 'other', 'others', 'everyone', 'group', 'family', 'kids', 'the kids', 'unknown speaker', 'unknown person',
+  'high', 'crm alert', 'calls i made', 'day in review', 'week in review']); // the last ones are labels the scan writes, not people
+// A number is only a sender when it is long enough to be a phone number.
+const isNobody = n => NOBODY.has(fold(n)) || (!/\p{L}/u.test(n) && String(n).replace(/\D/g, '').length < 7) || /^(unknown|speaker|unidentified)\b/.test(fold(n));
+const tidy = n => clean(String(n ?? '').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' '), 80);
 
 function loadPeople(store) {
   const mine = store.read(F.people, {}), edits = mine.people || {}, byId = {};
@@ -110,7 +112,7 @@ function loadPeople(store) {
   for (const p of list) p.aka = p.aka.filter(a => fold(a) !== fold(p.name));
   const exact = new Map(), first = new Map();
   for (const p of list) for (const n of [p.name, ...p.aka]) if (!exact.has(fold(n))) exact.set(fold(n), p);
-  for (const p of list) { const w = fold(p.name).split(' '); if (w.length > 1) first.set(w[0], first.has(w[0]) ? null : p); }
+  for (const p of list) { const w = fold(p.name).split(' '); if (w.length > 1 && !NOBODY.has(w[0])) first.set(w[0], first.has(w[0]) ? null : p); }
   const find = n => { const k = fold(tidy(n)); return exact.get(k) || (k.includes(' ') ? null : first.get(k)) || null; };
   const ignored = new Set(arr(mine.ignored).map(fold));
   // "Ana, Luis" is two people. "Smith and Sons" stays one name unless a part of it is somebody we know.
@@ -132,7 +134,7 @@ function loadPeople(store) {
   };
   const mentioned = text => { // people named inside something George wrote
     const t = ` ${fold(text).replace(/[^a-z0-9]+/g, ' ')} `;
-    return list.filter(p => [p.name, fold(p.name).split(' ')[0], ...p.aka].some(n => fold(n).length > 2 && t.includes(` ${fold(n).replace(/[^a-z0-9]+/g, ' ')} `)) && first.get(fold(p.name).split(' ')[0]) !== null)
+    return list.filter(p => [p.name, fold(p.name).split(' ')[0], ...p.aka].some(n => fold(n).length > 2 && !NOBODY.has(fold(n)) && t.includes(` ${fold(n).replace(/[^a-z0-9]+/g, ' ')} `)) && first.get(fold(p.name).split(' ')[0]) !== null)
       .map(p => ({ id: p.id, name: p.name }));
   };
   return { list, byId: Object.fromEntries(list.map(p => [p.id, p])), find, resolve, mentioned };
