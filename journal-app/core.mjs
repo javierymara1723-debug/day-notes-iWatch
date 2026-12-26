@@ -182,11 +182,21 @@ const lines = t => String(t || '').split(/\r?\n/).map(s => s.trim()).filter(Bool
 const GAP = 10; // minutes of silence inside one recording that start a new conversation
 const CHATS = new Set(['text', 'whatsapp', 'email']); // people answer these hours later, so silence says nothing
 
+// A Bee line reads "- Unknown (17:31): Hello", and Bee often sends the lines out of order.
+const BEE_LINE = /^- [^(]{1,60} \((\d{1,2}:\d{2})\):/;
+const lineMin = row => minutesOf(BEE_LINE.exec(row)?.[1] ?? row);
+function inOrder(rec) {
+  const rows = lines(rec.transcript); if (!rows.some(r => BEE_LINE.test(r))) return rec.transcript;
+  const first = minutesOf(rec.time) ?? 0; let last = 0;
+  // Counted from ten minutes before the start, so a recording that runs past midnight stays in order. A line with no time stays with the one above it.
+  return rows.map(row => { const m = BEE_LINE.test(row) ? lineMin(row) : null; if (m !== null) last = (m - first + 1450) % 1440; return { row, at: last }; })
+    .sort((a, b) => a.at - b.at).map(x => x.row).join('\n');
+}
 function cutsOf(c, id, rows, source) {
   if (Array.isArray(c.splits[id])) return c.splits[id].filter(n => n > 0 && n < rows.length);
   if (CHATS.has(source)) return [];
   const cuts = []; let last = null;
-  rows.forEach((r, i) => { const m = minutesOf(r); if (m === null) return; if (last !== null && m - last >= GAP) cuts.push(i); last = m; });
+  rows.forEach((r, i) => { const m = lineMin(r); if (m === null) return; if (last !== null && m - last >= GAP) cuts.push(i); last = m; });
   return cuts;
 }
 
@@ -207,7 +217,7 @@ function divide(c, base) {
     if (chat) base.who = [...(Array.isArray(base.who) ? base.who : [base.who]), ...speakers(c, rows)]; // whoever wrote in a group counts too
     if (!cuts.length) return [base];
     [0, ...cuts].forEach((from, i) => {
-      const part = rows.slice(from, cuts[i] ?? rows.length), at = minutesOf(part[0]);
+      const part = rows.slice(from, cuts[i] ?? rows.length), at = lineMin(part[0]);
       made.push({ ...base, id: i ? `${id}.${from}` : id, title: i ? '' : base.title, text: i ? part.slice(0, 3).join(' ').slice(0, 280) : base.text,
         time: i && at !== null ? clock(at) : base.time, transcript: part.join('\n'), cat: i && !chat ? '' : base.cat, who: i && !chat ? speakers(c, part) : base.who, rec: null });
     });
@@ -229,7 +239,7 @@ function postsOf(c, date) {
   for (const side of SIDES) {
     const s = day[side]; if (!s || typeof s !== 'object') continue;
     const recs = arr(s.recordings), twin = e => recs.some(r => (r.id && r.id === e.id) || (e.time && r.time === e.time && r.source === e.channel && fold(r.who) === fold(e.who)));
-    for (const r of recs) add(side, 'talk', r.source || 'bee', { id: r.id, who: r.people || r.who, title: r.title, text: r.summary, time: r.time, transcript: r.transcript, location: r.location, cat: r.category, rec: r });
+    for (const x of recs) { const r = { ...x, transcript: inOrder(x), ...(Array.isArray(x.segments) ? { segments: x.segments.map(g => ({ ...g, transcript: inOrder({ time: g.time || x.time, transcript: g.transcript }) })) } : {}) }; add(side, 'talk', r.source || 'bee', { id: r.id, who: r.people || r.who, title: r.title, text: r.summary, time: r.time, transcript: r.transcript, location: r.location, cat: r.category, rec: r }); }
     for (const e of arr(s.entries)) if (!twin(e)) add(side, 'entry', e.channel || '', { id: e.id, who: e.people || e.who, text: e.what, time: e.time, cat: e.category });
     if (s.mosa) add(side, 'entry', '', { who: 'Mosa', title: 'Today together', text: s.mosa });
   }

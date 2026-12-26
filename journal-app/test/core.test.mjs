@@ -40,6 +40,14 @@ test('texts stay one conversation per day, under everyone who wrote, at a readab
   j.post('/api/split/' + p.id, { at: 1 });
   assert.deepEqual(day().map(x => x.people.length), [2, 2]); // cut by hand, no part loses the people
 });
+test('recording lines that arrive out of order are put back in order, past midnight too', () => {
+  const say = (t, w) => `- Unknown (${t}): ${w}`, rec = { id: 'b1', source: 'bee', time: '2026-12-20T23:50:00-06:00', title: 'Late talk' };
+  const j = journal({ '2026-12-20.json': { personal: { recordings: [
+    { ...rec, transcript: [say('00:02', 'four'), say('23:51', 'one'), say('23:58', 'three'), say('23:51', 'two'), say('00:20', 'five')].join('\n') }] } } });
+  const parts = all(j, '&day=2026-12-20').filter(p => p.kind === 'talk').sort((a, b) => a.part - b.part);
+  assert.deepEqual(parts.map(p => p.time), ['11:50 PM', '12:20 AM']); // eighteen quiet minutes start a new one
+  assert.deepEqual(parts.flatMap(p => j.get('/api/post/' + p.id).lines.map(l => l.split(': ')[1])), ['one', 'two', 'three', 'four', 'five']);
+});
 test('the scan may use the short name of a category', () => {
   const e = { time: '9:00 AM', channel: 'text', what: 'Hello there', category: 'Jobs' };
   const j = journal({ '2026-12-20.json': { business: { entries: [e] }, personal: { entries: [{ ...e, category: 'Money' }] } } });
