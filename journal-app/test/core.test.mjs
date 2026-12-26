@@ -48,6 +48,12 @@ test('recording lines that arrive out of order are put back in order, past midni
   assert.deepEqual(parts.map(p => p.time), ['11:50 PM', '12:20 AM']); // eighteen quiet minutes start a new one
   assert.deepEqual(parts.flatMap(p => j.get('/api/post/' + p.id).lines.map(l => l.split(': ')[1])), ['one', 'two', 'three', 'four', 'five']);
 });
+test('a recording shows the named stop it happened at, and an everyday time', () => {
+  const at = h => Date.parse(`2026-12-20T${h}:00-06:00`), address = '1 Test St, Edinburg, TX, Hidalgo County, 78539, United States';
+  const j = journal({ '2026-12-20.json': { personal: { recordings: [{ id: 'b1', source: 'bee', time: '13:08', location: address, title: 'Talk', transcript: '- Unknown (13:08): Hi' }] } },
+    '2026-12-20.places.json': { visits: [{ id: 'v1', start: at('12:00'), end: at('15:00'), minutes: 180, lat: 1, lon: 1, address, home: true }] } });
+  const p = named(j, 'Talk'); assert.deepEqual([p.time, p.place.name], ['1:08 PM', 'Home']);
+});
 test('the scan may use the short name of a category', () => {
   const e = { time: '9:00 AM', channel: 'text', what: 'Hello there', category: 'Jobs' };
   const j = journal({ '2026-12-20.json': { business: { entries: [e] }, personal: { entries: [{ ...e, category: 'Money' }] } } });

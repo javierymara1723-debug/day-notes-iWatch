@@ -49,6 +49,7 @@ function spot(p) {
   if (p.name && p.name !== p.address && p.named !== false) return { name: p.name, sub: p.address ? street : '' };
   return inside ? { name: inside, sub: street } : { name: a[0], sub: a.slice(1).join(', ') };
 }
+const shortPlace = n => n.includes(', United States') ? spot({ address: n }).name : n;
 const many = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`;
 
 // ---------- pieces ----------
@@ -64,7 +65,7 @@ const names = ps => ps.map(nameLink).join(', ');
 function postHtml(p, q) {
   const [a, b] = p.people, how = HOW[p.source] ?? p.source;
   const lead = p.kind === 'meal' || p.kind === 'checkin' ? `<span class="pin">${icon('pin')}</span>` : a ? `<span class="stack">${face(a)}</span>` : p.kind === 'note' ? `<span class="pin">${icon('edit')}</span>` : '<span class="face new" aria-hidden="true">?</span>';
-  const meta = [how, p.time, p.place && !p.title.includes(p.place.name) ? `<a href="#place/${p.place.key}">${esc(p.place.name)}</a>` : ''].filter(Boolean).map((x, i) => i === 2 || String(x).startsWith('<a') ? x : esc(x)).join(' · ');
+  const meta = [how, p.time, p.place && !p.title.includes(p.place.name) ? `<a href="#place/${p.place.key}">${esc(shortPlace(p.place.name))}</a>` : ''].filter(Boolean).map((x, i) => i === 2 || String(x).startsWith('<a') ? x : esc(x)).join(' · ');
   const ask = p.meal && !p.meal.confirmed;
   return `<article class="post" data-id="${p.id}"><div>${lead}</div><div class="body" data-act="open" data-id="${p.id}">
     ${p.people.length ? `<div class="who">${p.kind === 'meal' || p.kind === 'checkin' ? 'With ' : ''}${names(p.people)}</div>` : p.kind === 'talk' ? '<div class="who">Who was this?</div>' : ''}
@@ -147,7 +148,7 @@ async function openPost(id, keep) {
   const at = keep ? $sheet.scrollTop : 0, p = now = await get('/api/post/' + id), one = p.people.length === 1 && p.people[0].id ? person(p.people[0].id) : null, edits = p.people.map(x => x.id || x.name);
   p.edits = edits;
   sheet(p.title || (p.people.length ? p.people.map(x => x.name).join(', ') : 'Conversation'), `
-    <p class="dim">${[HOW[p.source], nice(p.date), p.time].filter(Boolean).map(esc).join(' · ')}${p.place ? ` · <a href="#place/${p.place.key}">${esc(p.place.name)}</a>` : ''}</p>
+    <p class="dim">${[HOW[p.source], nice(p.date), p.time].filter(Boolean).map(esc).join(' · ')}${p.place ? ` · <a href="#place/${p.place.key}">${esc(shortPlace(p.place.name))}</a>` : ''}</p>
     ${p.text ? `<p class="txt">${esc(p.text)}</p>` : ''}
     ${p.photos?.length ? `<div class="pics ${p.photos.length === 1 ? 'one' : ''}">${p.photos.map(x => `<a href="${esc(pathTo(`/api/photo/${p.date}/${x}.jpg`))}" target="_blank"><img src="${esc(pathTo(`/api/photo/${p.date}/${x}.jpg`))}" alt=""></a>`).join('')}</div>` : ''}
     ${p.meal ? `<label for="mealname">Where did you eat?</label><div class="wrap">${p.meal.options.map(o => `<button class="opt" data-act="meal" data-day="${p.date}" data-meal="${p.meal.id}" data-pick="${esc(o)}" aria-pressed="${p.meal.confirmed && p.title.endsWith(o)}">${esc(o)}</button>`).join('')}<button class="opt" data-act="notmeal" data-day="${p.date}" data-meal="${p.meal.id}">Not a meal</button></div>

@@ -276,9 +276,10 @@ function finish(c, p, pl) {
   const min = minutesOf(p.time);
   const at = min === null ? null : (pl?.visits || []).find(v => !v.mine && v.end && central(v.start).min <= min && min <= central(v.start).min + (v.end - v.start) / 6e4);
   const named = p.meal ? p.meal.pick || p.meal.guess : p.location;
-  const place = named ? { name: named, key: slug(named) } : at && at.name ? { name: at.name, key: at.key } : null;
+  const here = at && at.name ? { name: at.name, key: at.key } : null; // a recording's own location is only an address, so a named stop says it better
+  const place = p.kind === 'talk' && here ? here : named ? { name: named, key: slug(named) } : here;
   const { rec, who, cat: _c, location, meal, ...rest } = p;
-  return { ...rest, title: String(p.title || ''), text: String(p.text || ''), time: STAMP.test(p.time) && min !== null ? clock(min) : p.time || '', min, side, people, cat, why, place, edited: !!c.edits[p.id],
+  return { ...rest, title: String(p.title || ''), text: String(p.text || ''), time: (STAMP.test(p.time) || /^\d{1,2}:\d{2}$/.test(p.time)) && min !== null ? clock(min) : p.time || '', min, side, people, cat, why, place, edited: !!c.edits[p.id],
     ...(meal ? { meal: { id: meal.id, confirmed: meal.confirmed, address: meal.address, options: arr(meal.candidates).slice(0, 5).map(x => x.name) } } : {}) };
 }
 const publicPost = p => { const { transcript, min, ...r } = p; return { ...r, hasTranscript: !!transcript }; };
