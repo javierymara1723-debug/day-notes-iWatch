@@ -46,7 +46,8 @@ business). The day files the scan sends:
   recordings, and `segments` on a recording that holds more than one conversation:
   `[{time,title,summary,people,category,side,transcript}]`. Each segment becomes its own post and may go to either side.
 
-Without them the journal decides: ten quiet minutes in a transcript start a new conversation, speaker labels say who it was
+Without them the journal decides: ten quiet minutes in a recording start a new conversation (a day of texts, WhatsApp or
+email with someone stays whole), speaker labels say who it was
 with, and words in English or Spanish pick the category. What George changes always wins and is kept apart from the uploads:
 `people.json`, `post-edits.json`, `splits.json`, `categories.json`, `checkins.json`, `done.json`, and `faces/` for pictures.
 
