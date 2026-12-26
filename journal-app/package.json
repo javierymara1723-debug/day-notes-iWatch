@@ -1,0 +1,14 @@
+{
+  "name": "daily-journal",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "main": "server.mjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/core.test.mjs test/map.test.mjs"
+  }
+}
