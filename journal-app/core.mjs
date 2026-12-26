@@ -252,7 +252,7 @@ function finish(c, p, pl) {
   if (!e.people && !people.length && p.kind === 'note') people = c.people.mentioned(p.text);
   const known = people.map(x => c.people.byId[x.id]).filter(Boolean), ok = id => c.cats.some(x => x.id === id && x.side === side);
   let cat = '', why = '';
-  const scan = p.cat && c.cats.find(x => x.side === side && (x.id === p.cat || fold(x.name) === fold(p.cat)))?.id;
+  const scan = p.cat && c.cats.find(x => x.side === side && [fold(x.id), fold(x.name)].includes(fold(p.cat)))?.id;
   const always = known.find(x => x.always && ok(x.always)), guess = classify(about, side, c.cats);
   if (e.cat && (ok(e.cat) || e.cat === OTHER)) { cat = e.cat; why = 'You chose this.'; }
   else if (always) { cat = always.always; why = `You file everything with ${always.name} here.`; }

@@ -40,6 +40,11 @@ test('texts stay one conversation per day, under everyone who wrote, at a readab
   j.post('/api/split/' + p.id, { at: 1 });
   assert.deepEqual(day().map(x => x.people.length), [2, 2]); // cut by hand, no part loses the people
 });
+test('the scan may use the short name of a category', () => {
+  const e = { time: '9:00 AM', channel: 'text', what: 'Hello there', category: 'Jobs' };
+  const j = journal({ '2026-12-20.json': { business: { entries: [e] }, personal: { entries: [{ ...e, category: 'Money' }] } } });
+  assert.deepEqual(all(j, '&day=2026-12-20').filter(p => p.kind === 'entry').map(p => p.cat).sort(), ['jobs', 'money']);
+});
 test('family filed under friends by the scan goes to family', () => {
   const e = (people, id) => ({ id, time: '9:00 AM', channel: 'text', what: 'Said hello', category: 'Friends', people });
   const j = journal({ '2026-12-20.json': { personal: { entries: [e(['Carmen'], 'a'), e(['Carmen', 'Ray'], 'b')] } } }), day = all(j, '&day=2026-12-20').filter(p => p.kind === 'entry');
