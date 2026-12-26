@@ -30,7 +30,9 @@ export function central(ms) {
   return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
 }
 const clock = min => `${(Math.floor(min / 60) + 11) % 12 + 1}:${String(min % 60).padStart(2, '0')} ${min >= 720 ? 'PM' : 'AM'}`;
-export function minutesOf(t) { // "2:15 PM", "14:15"
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+export function minutesOf(t) { // "2:15 PM", "14:15", "2026-12-05T14:15:00-06:00"
+  if (STAMP.test(String(t ?? ''))) { const ms = Date.parse(t); return Number.isNaN(ms) ? null : central(ms).min; }
   const m = /^\s*\[?(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?/i.exec(String(t ?? ''));
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
   let h = Number(m[1]); const ap = m[3]?.toLowerCase();
@@ -178,9 +180,11 @@ function dayPlaces(c, date) {
 // people, a category, a side (personal or business) and a place.
 const lines = t => String(t || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 const GAP = 10; // minutes of silence inside one recording that start a new conversation
+const CHATS = new Set(['text', 'whatsapp', 'email']); // people answer these hours later, so silence says nothing
 
-function cutsOf(c, id, rows) {
+function cutsOf(c, id, rows, source) {
   if (Array.isArray(c.splits[id])) return c.splits[id].filter(n => n > 0 && n < rows.length);
+  if (CHATS.has(source)) return [];
   const cuts = []; let last = null;
   rows.forEach((r, i) => { const m = minutesOf(r); if (m === null) return; if (last !== null && m - last >= GAP) cuts.push(i); last = m; });
   return cuts;
@@ -199,12 +203,13 @@ function divide(c, base) {
       time: s.time || base.time, side: SIDES.includes(s.side) ? s.side : base.side, cat: s.category || '', transcript: s.transcript || '', rec: null }));
     const seen = {}; for (const m of made) { if (seen[m.id]) m.id += '-' + seen[m.id]; seen[m.id] = (seen[m.id] || 0) + 1; }
   } else {
-    const rows = lines(rec.transcript), cuts = cutsOf(c, id, rows);
+    const rows = lines(rec.transcript), cuts = cutsOf(c, id, rows, base.source), chat = CHATS.has(base.source);
+    if (chat) base.who = [...(Array.isArray(base.who) ? base.who : [base.who]), ...speakers(c, rows)]; // whoever wrote in a group counts too
     if (!cuts.length) return [base];
     [0, ...cuts].forEach((from, i) => {
       const part = rows.slice(from, cuts[i] ?? rows.length), at = minutesOf(part[0]);
       made.push({ ...base, id: i ? `${id}.${from}` : id, title: i ? '' : base.title, text: i ? part.slice(0, 3).join(' ').slice(0, 280) : base.text,
-        time: i && at !== null ? clock(at) : base.time, transcript: part.join('\n'), cat: i ? '' : base.cat, who: i ? speakers(c, part) : base.who, rec: null });
+        time: i && at !== null ? clock(at) : base.time, transcript: part.join('\n'), cat: i && !chat ? '' : base.cat, who: i && !chat ? speakers(c, part) : base.who, rec: null });
     });
   }
   made.forEach((m, i) => { m.part = i + 1; m.parts = made.length; m.root = id; });
@@ -247,10 +252,11 @@ function finish(c, p, pl) {
   if (!e.people && !people.length && p.kind === 'note') people = c.people.mentioned(p.text);
   const known = people.map(x => c.people.byId[x.id]).filter(Boolean), ok = id => c.cats.some(x => x.id === id && x.side === side);
   let cat = '', why = '';
-  const scan = p.cat && c.cats.find(x => x.side === side && (x.id === p.cat || fold(x.name) === fold(p.cat)))?.id;
+  const scan = p.cat && c.cats.find(x => x.side === side && [fold(x.id), fold(x.name)].includes(fold(p.cat)))?.id;
   const always = known.find(x => x.always && ok(x.always)), guess = classify(about, side, c.cats);
   if (e.cat && (ok(e.cat) || e.cat === OTHER)) { cat = e.cat; why = 'You chose this.'; }
   else if (always) { cat = always.always; why = `You file everything with ${always.name} here.`; }
+  else if (scan === 'friends' && known.length && known.every(x => x.group === 'family')) { cat = 'family'; why = `${known[0].name} is family.`; }
   else if (scan) { cat = scan; why = p.source === 'me' ? 'You chose this.' : p.source === 'place' ? 'It came from a place you went.' : 'Picked when the conversation was read.'; }
   else if (guess) { cat = guess.id; why = `It mentions ${guess.words.slice(0, 3).map(w => `“${w}”`).join(', ')}.`; }
   else if (side === 'personal' && known.some(x => x.group === 'family')) { cat = 'family'; why = `${known.find(x => x.group === 'family').name} is family.`; }
@@ -262,7 +268,7 @@ function finish(c, p, pl) {
   const named = p.meal ? p.meal.pick || p.meal.guess : p.location;
   const place = named ? { name: named, key: slug(named) } : at && at.name ? { name: at.name, key: at.key } : null;
   const { rec, who, cat: _c, location, meal, ...rest } = p;
-  return { ...rest, title: String(p.title || ''), text: String(p.text || ''), time: p.time || '', min, side, people, cat, why, place, edited: !!c.edits[p.id],
+  return { ...rest, title: String(p.title || ''), text: String(p.text || ''), time: STAMP.test(p.time) && min !== null ? clock(min) : p.time || '', min, side, people, cat, why, place, edited: !!c.edits[p.id],
     ...(meal ? { meal: { id: meal.id, confirmed: meal.confirmed, address: meal.address, options: arr(meal.candidates).slice(0, 5).map(x => x.name) } } : {}) };
 }
 const publicPost = p => { const { transcript, min, ...r } = p; return { ...r, hasTranscript: !!transcript }; };

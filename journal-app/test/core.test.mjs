@@ -33,6 +33,23 @@ test('joining an automatic division sticks', () => {
   const j = journal(), p = named(j, 'Mateo’s school play'); j.post('/api/split/' + p.id, { join: true });
   assert.equal(j.get('/api/post/' + p.id).lines.length, 7); assert.equal(j.get('/api/post/' + p.id).parts, undefined);
 });
+test('texts stay one conversation per day, under everyone who wrote, at a readable time', () => {
+  const rec = { id: 't1', source: 'text', who: 'Ray', time: '2026-12-20T07:05:09-06:00', title: 'Texts with Ray', transcript: '07:05 Ray: Morning\n09:40 George: Hello, home later\n15:10 Carmen: See you both' };
+  const j = journal({ '2026-12-20.json': { personal: { recordings: [rec] } } }), day = () => all(j, '&day=2026-12-20').filter(p => p.kind === 'talk'), [p, ...more] = day();
+  assert.equal(more.length, 0); assert.equal(p.time, '7:05 AM'); assert.deepEqual(p.people.map(x => x.name), ['Ray Dominguez', 'Carmen']);
+  j.post('/api/split/' + p.id, { at: 1 });
+  assert.deepEqual(day().map(x => x.people.length), [2, 2]); // cut by hand, no part loses the people
+});
+test('the scan may use the short name of a category', () => {
+  const e = { time: '9:00 AM', channel: 'text', what: 'Hello there', category: 'Jobs' };
+  const j = journal({ '2026-12-20.json': { business: { entries: [e] }, personal: { entries: [{ ...e, category: 'Money' }] } } });
+  assert.deepEqual(all(j, '&day=2026-12-20').filter(p => p.kind === 'entry').map(p => p.cat).sort(), ['jobs', 'money']);
+});
+test('family filed under friends by the scan goes to family', () => {
+  const e = (people, id) => ({ id, time: '9:00 AM', channel: 'text', what: 'Said hello', category: 'Friends', people });
+  const j = journal({ '2026-12-20.json': { personal: { entries: [e(['Carmen'], 'a'), e(['Carmen', 'Ray'], 'b')] } } }), day = all(j, '&day=2026-12-20').filter(p => p.kind === 'entry');
+  assert.equal(day.find(p => p.people.length === 1).cat, 'family'); assert.equal(day.find(p => p.people.length === 2).cat, 'friends');
+});
 test('parts already divided by the scan can land in different journals', () => {
   const j = journal({ '2026-12-10.json': { personal: { recordings: [{ id: 'x', time: '1:00 PM', source: 'bee', who: 'Elena', transcript: 'a', segments: [
     { title: 'Dinner', people: ['Elena'], category: 'meals', transcript: 'a' }, { title: 'Leak', people: ['Nora Beltran'], side: 'business', category: 'jobs', transcript: 'b' }] }] } } });
